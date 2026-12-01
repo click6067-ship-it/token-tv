@@ -75,7 +75,8 @@ function computer(on: any, options: any = {}) {
     const yes = await new Promise<boolean>((done) => { dialogs[id] = done })
     return { decision: { behavior: yes ? 'allow' : 'deny' } }
   })
-  on('ui.render', ($: any, e: any) => DRAWN) // Claude Code's own drawing of the row
+  // Claude Code's own drawing: of a row, DRAWN; of a prompt (the kit takes no tree but its own node there), the kit's
+  on('ui.render', ($: any, e: any, next: any) => (e.component === 'Ask' || e.component === 'AskUserQuestion' ? next(e) : DRAWN))
   on('turn.complete', () => ({ text: '' }))
   on('session.start', () => ({ cwd: '/work' }))
   on('session.end', () => ({ sessionId: 'session' }))
@@ -322,6 +323,148 @@ test('a question Claude Code puts to you (AskUserQuestion) is a prompt as any ot
   await flush()
   expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
 })
+
+// Claude Code 2.1.333 draws a tool's permission prompt at a site of its own on the terminal (`Ask`) and names the
+// call in the drawing of a question's dialog (`AskUserQuestion`): each carries the call's id. Measured in 2.1.333
+// (2026-12-01) on a computer with managed settings, where Claude Code's own security plugin takes PermissionRequest
+// past every other plugin ("its classic.PermissionRequest hook was skipped"): the check said `ask` (approver
+// `person`), and the prompt was drawn 50 to 300 ms later, in manual mode and for an ask rule in auto mode; a call
+// auto mode's classifier settled drew none. An older Claude Code draws no `Ask` and names no call in a question's.
+const asks = ($: any, id: string | undefined, fields: any = {}) =>
+  $.ui.render({ surface: 'terminal', component: 'Ask', requestId: 'site:ask:' + id,
+                props: { tool: 'Bash', input: { command: ASKING }, tool_use_id: id, ...fields } })
+const question = ($: any, id?: string) =>
+  $.ui.render({ surface: 'terminal', component: 'AskUserQuestion', requestId: 'question',
+                props: { tool: 'AskUserQuestion', questions: [{ question: 'Red or blue?' }],
+                         ...(id === undefined ? {} : { tool_use_id: id }) } })
+// A call whose check asks while no PermissionRequest reaches the mod (the kit raises none for a check asked again
+// once the call runs): as on a computer with managed settings.
+async function unheard($: any, pc: any, id: string, input: any = { tool: 'Bash', command: ASKING }, extra: any = {}) {
+  pc.verdicts[id] = { decision: 'allow' }
+  const call = $.tool.call({ ...input, tool_use_id: id, ...extra })
+  call.catch(() => {})
+  await running(pc, id)
+  pc.verdicts[id] = { decision: 'ask' }
+  const { tool, ...rest } = input
+  await $.tool.check({ tool, input: rest, tool_use_id: id, approver: 'person', ...extra })
+  await flush()
+  return { call } // (in an object: a promise returned bare would be waited for)
+}
+
+test('where the prompt never reaches the mod (managed settings), Claude Code drawing it is the claude.ask, once a call',
+  async ($: any, on: any) => {
+    const pc = computer(on)
+    const { call } = await unheard($, pc, 'm1')
+    expect(pc.moments()).toEqual([]) // the check alone is no prompt: auto mode's classifier may settle it
+    const drawn = await asks($, 'm1', { reason: 'touch in /work needs approval' })
+    expect(drawn.type).toBe('engine') // Claude Code's own prompt and nothing more: the mod draws nothing above it
+    await asks($, 'm1') // (drawn again: still the one wait)
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask'])
+    await group($, row('m1', { isRunning: true })) // "Yes"
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+    pc.release('m1')
+    await call
+    await asks($, 'm1') // (a late drawing of a prompt already answered opens nothing)
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+  })
+
+test('a question\'s dialog names its call from Claude Code 2.1.333: the claude.ask where no PermissionRequest is heard',
+  async ($: any, on: any) => {
+    const pc = computer(on)
+    const { call } = await unheard($, pc, 'ask-2', { tool: 'AskUserQuestion', questions: [{ question: 'Red or blue?' }] })
+    expect((await question($)).type).toBe('engine') // an older Claude Code's drawing names no call: nothing to go by
+    await flush()
+    expect(pc.moments()).toEqual([])
+    expect((await question($, 'ask-2')).type).toBe('engine') // passed on untouched
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask'])
+    pc.release('ask-2') // you answered: the call is over
+    await call
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+  })
+
+test('a prompt drawn for a call that is not this session\'s own, or that names none, opens nothing', async ($: any, on: any) => {
+  const pc = computer(on)
+  await asks($, 'elsewhere') // forwarded from another session or agent: this one never sees that call end
+  await asks($, undefined)
+  await question($, 'elsewhere')
+  await flush()
+  expect(pc.moments()).toEqual([])
+  const { call } = await unheard($, pc, 'own')
+  pc.release('own')
+  await call
+  await asks($, 'own') // its call is over: nothing left to wait for
+  await flush()
+  expect(pc.moments()).toEqual([])
+})
+
+test('a prompt both raised to the mod and drawn (no managed settings) is still one claude.ask and one claude.answered',
+  async ($: any, on: any) => {
+    const pc = computer(on)
+    const { call } = await prompt($, 'b1') // the kit raises PermissionRequest: the wait opens there
+    expect(pc.moments()).toEqual(['claude.ask'])
+    await asks($, 'b1')
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask'])
+    pc.release('b1')
+    await call
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+    // the other way round: drawn first, raised after
+    const { call: again } = await unheard($, pc, 'b2')
+    await asks($, 'b2')
+    await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: ASKING } })
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered', 'claude.ask'])
+    pc.release('b2')
+    await again
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered', 'claude.ask', 'claude.answered'])
+  })
+
+test('in a -p run a drawn question opens nothing: nobody sits at it', async ($: any, on: any) => {
+  const pc = computer(on)
+  await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
+  const { call } = await unheard($, pc, 'p2', { tool: 'AskUserQuestion', questions: [{ question: 'Red or blue?' }] })
+  await question($, 'p2')
+  await flush()
+  pc.release('p2')
+  await call
+  await flush()
+  expect(pc.moments()).toEqual([])
+})
+
+test('a subagent\'s drawn prompt is its own: the main turn\'s end leaves it open, its own turn\'s end closes it',
+  async ($: any, on: any) => {
+    const pc = computer(on)
+    const { call: sub } = await unheard($, pc, 'sub-2', { tool: 'Bash', command: 'make' }, { agentId: 'agent-5' })
+    await asks($, 'sub-2', { input: { command: 'make' } })
+    await $.turn.complete(turn('main-turn'))
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.end'])
+    await $.turn.complete(turn('sub-turn', { agentId: 'agent-5' }))
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.end', 'claude.answered'])
+    pc.release('sub-2')
+    await sub
+    // and where no check of the call was heard at all, the call itself says whose it is
+    pc.verdicts['sub-3'] = { decision: 'allow' }
+    const other = $.tool.call({ tool: 'Bash', command: 'make', tool_use_id: 'sub-3', agentId: 'agent-6' })
+    other.catch(() => {})
+    await running(pc, 'sub-3')
+    await asks($, 'sub-3', { input: { command: 'make' } })
+    await $.turn.complete(turn('main-turn-2'))
+    await flush()
+    expect(pc.moments().slice(3)).toEqual(['claude.ask', 'claude.end'])
+    pc.release('sub-3')
+    await other
+    await flush()
+    expect(pc.moments().slice(3)).toEqual(['claude.ask', 'claude.end', 'claude.answered'])
+  })
 
 // An older Claude Code (2.1.289) says its permission mode and not who answers a check: taken at its word, as before.
 test('where Claude Code says its mode, an ask is yours at the check unless auto mode has it; dontAsk asks no one',
@@ -676,7 +819,7 @@ test('a failing TokenTV is quiet: the hooks go on, each moment is tried once, an
 test('prompts, commands, paths, outputs and ids never leave the mod', async ($: any, on: any) => {
   const pc = computer(on)
   const canaries = ['CANARY-PROMPT-7f3', 'CANARY-CMD-91c', 'CANARY-PATH-2ab', 'CANARY-SESSION-5d0', 'CANARY-OUT-e44',
-    'CANARY-TOOLID-0c1', 'CANARY-TURN-b77', 'CANARY-AGENT-3f9']
+    'CANARY-TOOLID-0c1', 'CANARY-TURN-b77', 'CANARY-AGENT-3f9', 'CANARY-REASON-6aa']
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work/CANARY-PATH-2ab' })
   await $.classic.SessionStart({ hook_event_name: 'SessionStart', session_id: 'CANARY-SESSION-5d0', permission_mode: 'default',
     cwd: '/work/CANARY-PATH-2ab', transcript_path: '/work/CANARY-PATH-2ab/t.jsonl', source: 'startup' })
@@ -685,6 +828,7 @@ test('prompts, commands, paths, outputs and ids never leave the mod', async ($: 
   await flush()
   await $.tool.check({ tool: 'Bash', input: { command: 'CANARY-CMD-91c', file_path: '/work/CANARY-PATH-2ab' },
     tool_use_id: 'CANARY-TOOLID-0c1', agentId: 'CANARY-AGENT-3f9' })
+  await asks($, 'CANARY-TOOLID-0c1', { input: { command: 'CANARY-CMD-91c' }, reason: 'CANARY-REASON-6aa /work/CANARY-PATH-2ab' })
   pc.release('CANARY-TOOLID-0c1')
   await call
   await $.turn.complete(turn('CANARY-TURN-b77', { answer: 'CANARY-OUT-e44 CANARY-PROMPT-7f3' }))

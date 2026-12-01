@@ -160,6 +160,16 @@ export function register(on: any) {
     return next(e)
   })
 
+  // The prompt as Claude Code draws it, from 2.1.333: a tool's permission prompt has a site of its own on the terminal
+  // (`Ask`), and the drawing of a question's dialog (`AskUserQuestion`) names its call. Either says which call it is
+  // for, and both reach the mod where PermissionRequest does not: on a computer with managed settings Claude Code's
+  // own security plugin takes that event past every other plugin (measured in 2.1.333, 2026-12-01, on such a
+  // computer: the check said `ask`, the prompt was drawn 50 to 300 ms later, and a call that auto mode's classifier
+  // settled drew none). The same one wait PermissionRequest opens, where both come. Nothing is drawn above the
+  // prompt: it passes on as it came. An older Claude Code draws no `Ask` and names no call in a question's drawing.
+  on('ui.render', { component: 'Ask' }, drawnPrompt)
+  on('ui.render', { component: 'AskUserQuestion' }, drawnPrompt)
+
   // Your answer, as it happens: Claude Code draws the asked call's row again the moment you answer, running (you
   // said yes) or with its result (you said no). Measured in Claude Code 2.1.289 (2026-11-01): the asked call's
   // `isRunning` turns true in the first ToolGroup drawing after "Yes", while the tool.call around it settles only
@@ -364,6 +374,17 @@ function open($: any, id: string, agent: string | undefined) {
   note(prompted, id)
   send($, 'claude.ask', wait)
   if (first) cue($, 'wait')
+}
+
+// A prompt drawn for a call (it says which): that call's wait, if it is one of this session's still going. One
+// forwarded here from another session or agent is none of them; it ends where this session does not see, and its
+// wait would stay. Nor in a run with nobody at a dialog.
+async function drawnPrompt($: any, e: any, next: any) {
+  try {
+    const id = e?.props?.tool_use_id
+    if (interactive && typeof id === 'string' && callers.has(id)) open($, id, asked.get(id)?.agent ?? callers.get(id))
+  } catch {}
+  return next(e)
 }
 
 // The call a prompt is for. Among the calls whose check asked and that are still going, of that tool and loop: the

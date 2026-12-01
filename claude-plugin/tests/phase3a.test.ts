@@ -38,7 +38,7 @@ function computer(on: any, options: any = {}) {
   on('tool.check', ($: any, e: any) => verdicts[e.tool_use_id] ?? { decision: 'allow' })
   // You, at the prompt Claude Code raises for a call whose check says ask (register.test.ts has it): here "Yes" at once.
   on('classic.PermissionRequest', () => ({ decision: { behavior: 'allow' } }))
-  on('ui.render', ($: any, e: any) => DRAWN)
+  on('ui.render', ($: any, e: any, next: any) => (e.component === 'Ask' ? next(e) : DRAWN)) // (a prompt's drawing is the kit's own)
   on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   on('prompt.submit', ($: any, e: any) => ({ text: e.text }))
@@ -442,6 +442,23 @@ test('no dizzy for a success that mentions errors, a call still running, one cut
   await long
   await flush()
   expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+})
+
+// A prompt the mod knows only from Claude Code drawing it (2.1.333's `Ask`; with managed settings no PermissionRequest
+// reaches the mod): refused there, the call is no failed tool either.
+test('no dizzy for a call you refused at a prompt that Claude Code drew and never raised to the mod', async ($: any, on: any) => {
+  const verdicts: Record<string, any> = { r1: { decision: 'allow' } } // (the kit: so that it raises no prompt itself)
+  const pc = computer(on, { verdicts })
+  const { call } = await bash($, pc, 'r1', 'npm publish')
+  await flush()
+  verdicts.r1 = { decision: 'ask' }
+  await $.tool.check({ tool: 'Bash', input: { command: 'npm publish' }, tool_use_id: 'r1', approver: 'person' })
+  await $.ui.render({ surface: 'terminal', component: 'Ask', requestId: 'site:ask:r1',
+                      props: { tool: 'Bash', input: { command: 'npm publish' }, tool_use_id: 'r1' } })
+  pc.settle('r1', { isError: true, result: 'The user does not want to proceed', text: 'refused' }) // "No"
+  await call
+  await flush()
+  expect(pc.moments()).toEqual(['claude.ask', 'claude.answered']) // the prompt and its end: no claude.failed
 })
 
 test('asked, answered yes and then failed is a failure; a failure Claude Code reports after the run, too', async ($: any, on: any) => {
