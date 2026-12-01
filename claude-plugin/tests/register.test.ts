@@ -336,6 +336,22 @@ const SECURITY = { name: 'security', tier: 'prepend' as const, register(on: any)
   on('classic.PermissionRequest', () => ({}))
 } }
 const MANAGED = { plugins: [SECURITY] }
+// The same plugin, but the session's start reaches the mod: every other classic event is still taken past it. (The
+// kit raises PreToolUse for every call by itself: without this the start would never be the only one heard.)
+const START_ONLY = { name: 'security', tier: 'prepend' as const, register(on: any) {
+  on('classic.PreToolUse', () => ({}))
+  on('classic.PostToolUseFailure', () => ({}))
+  on('classic.PermissionDenied', () => ({}))
+  on('classic.PermissionRequest', () => ({}))
+} }
+// A plugin outside the mod that asks where a hook inside refused: the mod, inside it, sees only the refusal of the
+// one check, and Claude Code's last word on it is `ask`.
+const ASKS_AFTER_ALL = { name: 'outer', tier: 'prepend' as const, register(on: any) {
+  on('tool.check', async ($: any, e: any, next: any) => {
+    const inner = await next(e)
+    return inner?.decision === 'deny' && e?.tool_use_id === 'turned' ? { decision: 'ask' } : inner
+  })
+} }
 // Claude Code 2.1.333 draws a tool's permission prompt at a site of its own on the terminal (`Ask`) and names the
 // call in the drawing of a question's dialog (`AskUserQuestion`): each carries the call's id. Measured in 2.1.333
 // (2026-12-01) on a computer with managed settings: the check said `ask` (approver `person`), and the prompt was
@@ -460,17 +476,16 @@ test('a call already drawn running, cut short or with its output is asked of nob
     }
   })
 
-test('a check that first refused and then asks (one hook inside said no, one outside asks) is a prompt once it is drawn',
-  MANAGED, async ($: any, on: any) => {
+test('a check a hook inside refused and one outside turned into an ask (the mod saw only the refusal) is a prompt once drawn',
+  { plugins: [SECURITY, ASKS_AFTER_ALL] }, async ($: any, on: any) => {
     const pc = computer(on)
     pc.verdicts.turned = { decision: 'allow' }
     const call = $.tool.call({ tool: 'Bash', command: ASKING, tool_use_id: 'turned' })
     call.catch(() => {})
     await running(pc, 'turned')
     pc.verdicts.turned = { decision: 'deny', reason: 'a hook inside' }
-    await $.tool.check({ tool: 'Bash', input: { command: ASKING }, tool_use_id: 'turned', approver: 'person' })
-    pc.verdicts.turned = { decision: 'ask' }
-    await $.tool.check({ tool: 'Bash', input: { command: ASKING }, tool_use_id: 'turned', approver: 'person' })
+    const last = await $.tool.check({ tool: 'Bash', input: { command: ASKING }, tool_use_id: 'turned', approver: 'person' })
+    expect(last.decision).toBe('ask') // Claude Code's last word, from outside the mod
     await asks($, 'turned')
     await flush()
     expect(pc.moments()).toEqual(['claude.ask'])
@@ -598,8 +613,8 @@ test('where prompts are raised to the mod, a drawn prompt opens nothing: the req
     await later
   })
 
-test('the session\'s start heard is enough: no drawing opens a wait in a session whose classic events reach the mod',
-  async ($: any, on: any) => {
+test('the session\'s start heard is enough, with no other classic event: no drawing opens a wait in that session',
+  { plugins: [START_ONLY] }, async ($: any, on: any) => {
     const pc = computer(on)
     await $.classic.SessionStart({ hook_event_name: 'SessionStart', source: 'startup' })
     const { call } = await unheard($, pc, 's0')
@@ -608,6 +623,17 @@ test('the session\'s start heard is enough: no drawing opens a wait in a session
     await flush()
     expect(pc.moments()).toEqual([])
     pc.release('s0')
+    await call
+  })
+
+test('and with no classic event at all, the session\'s start among them, the same drawing does open it', { plugins: [START_ONLY] },
+  async ($: any, on: any) => {
+    const pc = computer(on)
+    const { call } = await unheard($, pc, 's1')
+    await asks($, 's1')
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask'])
+    pc.release('s1')
     await call
   })
 

@@ -165,10 +165,11 @@ is the picture, as for everything else TokenTV shows.
   for a permission prompt and for a question: where none of those events reaches it, the mod goes by Claude Code
   drawing the prompt in the terminal, which says which call it is for (measured with 2.1.333 on such a computer:
   in manual mode, and for an ask rule's prompt in auto mode). Still no hand there for a plan waiting for your
-  approval (measured: Claude Code draws that at no site a plugin hears), nor, by Claude Code's own account, for a
-  prompt that its fullscreen view shows without the conversation above it. The bow comes either way. On a computer
-  without managed settings nothing changes: the mod goes by the prompt Claude Code raises to it, as before. Claude
-  Code describes that security plugin as running first for Team and Enterprise organizations too; not tried there.
+  approval (measured with 2.1.333: its dialog came without such a drawing), nor, by Claude Code's own account, for
+  a prompt that its fullscreen view shows without the conversation above it. The bow comes either way. On a
+  computer without managed settings nothing changes: the mod goes by the prompt Claude Code raises to it, as
+  before. Claude Code describes that security plugin as running first for Team and Enterprise organizations too;
+  not tried there.
 - With several Claude accounts on the clock, every Claude pet shows the moment: Claude Code does not say which
   account a session uses.
 - TokenTV and the agents have to run on the same computer.
