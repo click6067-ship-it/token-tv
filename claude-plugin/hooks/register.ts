@@ -53,9 +53,10 @@ const answered: string[] = []
 let interactive = true // false in `claude -p` and the SDK: nobody sits at a dialog there
 // Whether Claude Code's classic events reach this plugin at all: SessionStart as a session starts, PreToolUse before
 // every call, and so before any prompt for it. On a computer with managed settings Claude Code's own security
-// plugin runs first and takes them all past every other plugin (measured in 2.1.326 and 2.1.333: "its
-// classic.PermissionRequest hook was skipped", and SessionStart and PreToolUse the same), so no prompt is raised to
-// the mod there. Only there does the mod go by the prompt as Claude Code draws it (drawnPrompt, below).
+// plugin runs first and takes them all past every other plugin (measured in 2.1.333: it says this plugin's
+// classic.SessionStart, classic.PreToolUse and classic.PermissionRequest hooks were each skipped; 2.1.326 said so of
+// PermissionRequest), so no prompt is raised to the mod there. Only there does the mod go by the prompt as Claude
+// Code draws it (drawnPrompt, below).
 let classic = false
 let mode: string | undefined // the permission mode, where Claude Code says it (2.1.289 did; 2.1.321 does not)
 let lastTurn: string | undefined

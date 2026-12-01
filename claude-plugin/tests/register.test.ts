@@ -325,9 +325,9 @@ test('a question Claude Code puts to you (AskUserQuestion) is a prompt as any ot
 })
 
 // On a computer with managed settings Claude Code's own security plugin runs first and takes every classic event
-// past the other plugins (measured in 2.1.326 and 2.1.333: "its classic.PermissionRequest hook was skipped", and
-// SessionStart and PreToolUse the same): no prompt is raised to the mod. The kit plays that plugin here: it answers
-// the classic events itself, so the mod under test hears none of them.
+// past the other plugins (measured in 2.1.333: it says the mod's classic.SessionStart, classic.PreToolUse and
+// classic.PermissionRequest hooks were each skipped): no prompt is raised to the mod. The kit plays that plugin
+// here: it answers the classic events itself, so the mod under test hears none of them.
 const SECURITY = { name: 'security', tier: 'prepend' as const, register(on: any) {
   on('classic.SessionStart', () => ({}))
   on('classic.PreToolUse', () => ({}))
