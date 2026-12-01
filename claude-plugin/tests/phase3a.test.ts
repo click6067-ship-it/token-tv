@@ -749,7 +749,7 @@ test('a command of many small parts is read in one pass: each reaches Claude Cod
         const call = $.tool.call({ tool: 'Bash', command, tool_use_id: `long${k}-${n}` })
         call.catch(() => {})
         await until(() => pc.reached.length > at)
-        fastest = Math.min(fastest, pc.reached[at]! - started)
+        fastest = Math.min(fastest, (pc.reached[at] ?? NaN) - started) // (never reached: NaN, and the check below fails)
         pc.settle(`long${k}-${n}`)
         await call
         await flush()
