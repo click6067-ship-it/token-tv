@@ -4,6 +4,7 @@ import { expect, mock, test } from 'claude-code/testing'
 // What the mod sends is caught at $.http.fetch; nothing leaves the test.
 const HOME = '/home/user'
 const STATE = HOME + '/.config/token-tv/state'
+declare const setTimeout: (run: (...given: any[]) => void, ms: number) => unknown // the test runner's timer: the kit's types name none
 const flush = () => new Promise((done) => setTimeout(done, 25))
 const DRAWN = { type: 'Text', props: {}, children: ['Bash(npm test)'] }
 const ASKING = 'npm test' // a command of no risk, deleting nothing: these tests are about the prompt
@@ -27,7 +28,7 @@ function computer(on: any, options: any = {}) {
   on('fs.exists', ($: any, e: any) => ({ value: socket(e.path) || Boolean(find(e.path)) }))
   on('fs.stat', ($: any, e: any) => {
     const name = find(e.path)
-    return name ? { value: { kind: 'file', size: files[name].length, mtimeMs: stamps[name] ?? 1, isLink: false } }
+    return name ? { value: { kind: 'file', size: files[name]!.length, mtimeMs: stamps[name] ?? 1, isLink: false } }
       : { deny: 'ENOENT: no such file' }
   })
   // the session's folder as Claude Code says it (`$.session.root()`, absolute; the kit has none of its own)
@@ -448,7 +449,7 @@ test('only this computer\'s loopback address, over TokenTV\'s socket; anything e
     }
     expect(pc.sent).toEqual([])
     for (const [url, to] of [['http://localhost:8790', 'http://127.0.0.1:8790/moment'],
-                             ['http://[::1]:8792', 'http://[::1]:8792/moment'], ['http://127.0.0.1:8793\n', 'http://127.0.0.1:8793/moment']]) {
+                             ['http://[::1]:8792', 'http://[::1]:8792/moment'], ['http://127.0.0.1:8793\n', 'http://127.0.0.1:8793/moment']] as [string, string][]) {
       files[STATE + '/live.url'] = url
       await $.turn.complete(turn('ok ' + url))
       await flush()

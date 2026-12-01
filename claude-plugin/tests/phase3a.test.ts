@@ -5,6 +5,7 @@ import { expect, mock, test } from 'claude-code/testing'
 // answers (a call waits inside next() until the test settles it), and what the mod sends, caught at $.http.fetch.
 const HOME = '/home/user'
 const STATE = HOME + '/.config/token-tv/state'
+declare const setTimeout: (run: (...given: any[]) => void, ms: number) => unknown // the test runner's timer: the kit's types name none
 const flush = () => new Promise((done) => setTimeout(done, 25))
 const DRAWN = { type: 'Text', props: {}, children: ['drawn by Claude Code'] }
 
@@ -736,7 +737,7 @@ test('a command of many small parts is read in one pass: each reaches Claude Cod
       ['command -v x 9 000', 'command -v rm;'.repeat(9_000), []],
       ['git push x 5 000', 'git push origin +a b c;'.repeat(5_000), ['claude.risky']],
     ]
-    expect(LONG[0][1].length).toBe(125_000)
+    expect(LONG[0]![1].length).toBe(125_000)
     for (const [k, [what, command, names]] of LONG.entries()) {
       // The fastest of three goes: a busy computer is slow once (the first shape takes 40 ms on an idle one), a
       // second pass over the command is slow every time (1.1 s).
@@ -748,7 +749,7 @@ test('a command of many small parts is read in one pass: each reaches Claude Cod
         const call = $.tool.call({ tool: 'Bash', command, tool_use_id: `long${k}-${n}` })
         call.catch(() => {})
         await until(() => pc.reached.length > at)
-        fastest = Math.min(fastest, pc.reached[at] - started)
+        fastest = Math.min(fastest, (pc.reached[at] ?? NaN) - started) // (never reached: NaN, and the check below fails)
         pc.settle(`long${k}-${n}`)
         await call
         await flush()
