@@ -160,12 +160,14 @@ is the picture, as for everything else TokenTV shows.
   with Claude Code 2.1.321). An older Claude Code that says its permission mode (2.1.289) is taken at its word.
 - On a computer with Claude Code managed settings (such as `/etc/claude-code/managed-settings.json` on Linux),
   Claude Code's built-in security plugin runs first and passes the permission prompt on past the TokenTV plugin
-  (Claude Code says the plugin's `classic.PermissionRequest` hook was skipped). With Claude Code 2.1.333 or later
-  the hand goes up there all the same, for a permission prompt and for a question in the terminal: the mod goes by
-  Claude Code drawing the prompt (measured with 2.1.333 on such a computer, in manual and in auto mode). A plan
-  waiting for your approval raises no hand there, and with an older Claude Code no prompt does; the bow comes
-  either way. Claude Code describes that security plugin as running first for Team and Enterprise organizations
-  too; not tried there.
+  (Claude Code says the plugin's `classic.PermissionRequest` hook was skipped), and with Claude Code 2.1.326 the
+  hand did not go up there. With Claude Code 2.1.333 or later it does, for a permission prompt and for a question:
+  the mod goes by Claude Code drawing the prompt in the terminal, which says which call it is for (measured with
+  2.1.333 on such a computer: in manual mode, and for an ask rule's prompt in auto mode). Still no hand there for
+  a plan waiting for your approval (measured: Claude Code draws that at no site a plugin hears), nor, by Claude
+  Code's own account, for a prompt that its fullscreen view shows without the conversation above it. The bow
+  comes either way. Claude Code describes that security plugin as running first for Team and Enterprise
+  organizations too; not tried there.
 - With several Claude accounts on the clock, every Claude pet shows the moment: Claude Code does not say which
   account a session uses.
 - TokenTV and the agents have to run on the same computer.

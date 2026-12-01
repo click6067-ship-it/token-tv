@@ -328,8 +328,9 @@ test('a question Claude Code puts to you (AskUserQuestion) is a prompt as any ot
 // call in the drawing of a question's dialog (`AskUserQuestion`): each carries the call's id. Measured in 2.1.333
 // (2026-12-01) on a computer with managed settings, where Claude Code's own security plugin takes PermissionRequest
 // past every other plugin ("its classic.PermissionRequest hook was skipped"): the check said `ask` (approver
-// `person`), and the prompt was drawn 50 to 300 ms later, in manual mode and for an ask rule in auto mode; a call
-// auto mode's classifier settled drew none. An older Claude Code draws no `Ask` and names no call in a question's.
+// `person`), and the prompt was drawn about 50 to 300 ms later, in manual mode and for an ask rule in auto mode; a
+// call auto mode let run without asking drew none. An older Claude Code draws no `Ask` and names no call in a
+// question's.
 const asks = ($: any, id: string | undefined, fields: any = {}) =>
   $.ui.render({ surface: 'terminal', component: 'Ask', requestId: 'site:ask:' + id,
                 props: { tool: 'Bash', input: { command: ASKING }, tool_use_id: id, ...fields } })
@@ -337,6 +338,9 @@ const question = ($: any, id?: string) =>
   $.ui.render({ surface: 'terminal', component: 'AskUserQuestion', requestId: 'question',
                 props: { tool: 'AskUserQuestion', questions: [{ question: 'Red or blue?' }],
                          ...(id === undefined ? {} : { tool_use_id: id }) } })
+// The prompt as Claude Code raises it to a plugin: the tool and its arguments, no call (2.1.333 still names none).
+const raises = ($: any, command = ASKING) =>
+  $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command } })
 // A call whose check asks while no PermissionRequest reaches the mod (the kit raises none for a check asked again
 // once the call runs): as on a computer with managed settings.
 async function unheard($: any, pc: any, id: string, input: any = { tool: 'Bash', command: ASKING }, extra: any = {}) {
@@ -417,13 +421,94 @@ test('a prompt both raised to the mod and drawn (no managed settings) is still o
     // the other way round: drawn first, raised after
     const { call: again } = await unheard($, pc, 'b2')
     await asks($, 'b2')
-    await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: ASKING } })
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered', 'claude.ask']) // the drawing opened it
+    await raises($)
+    await raises($) // (raised again: nothing new)
     await flush()
     expect(pc.moments()).toEqual(['claude.ask', 'claude.answered', 'claude.ask'])
     pc.release('b2')
     await again
     await flush()
     expect(pc.moments()).toEqual(['claude.ask', 'claude.answered', 'claude.ask', 'claude.answered'])
+  })
+
+// Two calls alike going at once (the same tool, the same arguments), and only the later is put to you: the request
+// names no call and by itself is taken for the earlier; the drawing says which call it is. One prompt is one wait
+// whichever of the two comes first, and it is the asked call's own: your answer to that call closes it.
+for (const first of ['the drawing', 'the request']) {
+  test(`of two calls alike only the later is put to you: one claude.ask when ${first} comes first, closed by your answer to it`,
+    async ($: any, on: any) => {
+      const pc = computer(on)
+      const { call: earlier } = await unheard($, pc, 'twin-a') // auto mode's classifier still has it: no prompt comes
+      const { call: later } = await unheard($, pc, 'twin-b') // an ask rule puts this one to you
+      const steps = [() => asks($, 'twin-b'), () => raises($)]
+      for (const step of first === 'the drawing' ? steps : steps.reverse()) {
+        await step()
+        await flush()
+        expect(pc.moments()).toEqual(['claude.ask'])
+      }
+      await group($, row('twin-a', { isRunning: true })) // the classifier lets the earlier run: that answers nothing
+      await flush()
+      expect(pc.moments()).toEqual(['claude.ask'])
+      await group($, row('twin-a', { isRunning: true }), row('twin-b', { isRunning: true })) // "Yes" to the later
+      await flush()
+      expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+      pc.release('twin-a')
+      pc.release('twin-b')
+      await earlier
+      await later
+      await $.session.end({ reason: 'prompt_input_exit' }) // nothing was left open
+      await flush()
+      expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+    })
+}
+
+test('two calls alike put to you one after the other, each drawn before its request: two waits, each closed by its own answer',
+  async ($: any, on: any) => {
+    const pc = computer(on)
+    const { call: one } = await unheard($, pc, 'pair-a')
+    const { call: two } = await unheard($, pc, 'pair-b')
+    await asks($, 'pair-a')
+    await raises($) // the first prompt's own request: nothing new
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask'])
+    await raises($) // the second call's, raised while the first prompt is still open
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.ask'])
+    await group($, row('pair-a', { isRunning: true }), row('pair-b')) // "Yes" to the first
+    await asks($, 'pair-b') // the second prompt's turn on the screen: its wait is open already
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.ask', 'claude.answered'])
+    await group($, row('pair-a', { isRunning: true }), row('pair-b', { isRunning: true }))
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.ask', 'claude.answered', 'claude.answered'])
+    pc.release('pair-a')
+    pc.release('pair-b')
+    await one
+    await two
+  })
+
+test('a call already drawn running waits on nobody: no request is taken for it, and a late drawing of its prompt opens nothing',
+  async ($: any, on: any) => {
+    const pc = computer(on)
+    const { call: ran } = await unheard($, pc, 'ran-a')
+    const { call: asked } = await unheard($, pc, 'ran-b') // alike, and this is the one put to you
+    await group($, row('ran-a', { isRunning: true }), row('ran-b')) // the classifier let the first run
+    await raises($)
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask'])
+    await group($, row('ran-a', { isRunning: true }), row('ran-b', { isRunning: true })) // "Yes": the wait was the asked call's
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+    await asks($, 'ran-a') // drawn late, for calls that run already
+    await asks($, 'ran-b')
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+    pc.release('ran-a')
+    pc.release('ran-b')
+    await ran
+    await asked
   })
 
 test('in a -p run a drawn question opens nothing: nobody sits at it', async ($: any, on: any) => {
