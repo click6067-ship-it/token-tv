@@ -637,6 +637,40 @@ test('and with no classic event at all, the session\'s start among them, the sam
     await call
   })
 
+// A plugin ahead of the mod that takes the session's start and every call's own classic events past it, but lets the
+// prompt's request through: the drawing of a prompt can then come before the first classic event the mod hears.
+const REQUEST_LATE = { name: 'security', tier: 'prepend' as const, register(on: any) {
+  on('classic.SessionStart', () => ({}))
+  on('classic.PreToolUse', () => ({}))
+  on('classic.PostToolUseFailure', () => ({}))
+  on('classic.PermissionDenied', () => ({}))
+} }
+
+test('a prompt drawn before any classic event and then raised is one wait, the drawn call\'s own, among two calls alike',
+  { plugins: [REQUEST_LATE] }, async ($: any, on: any) => {
+    const pc = computer(on)
+    const { call: earlier } = await unheard($, pc, 'late-a')
+    const { call: later } = await unheard($, pc, 'late-b')
+    await asks($, 'late-b') // drawn first: its wait opens
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask'])
+    await raises($) // its own request, after the drawing: the same prompt, not one more
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask'])
+    await raises($) // a request alike once that one is taken is another prompt: the earlier call's, as on main
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.ask'])
+    pc.release('late-b') // the drawn call ends: its wait closes, the other stays
+    await later
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.ask', 'claude.answered'])
+    await single($, row('late-a', { isRunning: true })) // "Yes" to the earlier: nothing is left open
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.ask', 'claude.answered', 'claude.answered'])
+    pc.release('late-a')
+    await earlier
+  })
+
 // An older Claude Code (2.1.289) says its permission mode and not who answers a check: taken at its word, as before.
 test('where Claude Code says its mode, an ask is yours at the check unless auto mode has it; dontAsk asks no one',
   async ($: any, on: any) => {

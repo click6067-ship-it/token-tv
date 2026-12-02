@@ -69,6 +69,9 @@ const ran = new Set<string>()
 const cut = new Set<string>()
 const denied = new Set<string>()
 const over = new Set<string>()
+// Calls whose wait a drawing opened before any classic event reached the mod, till a request names their prompt: the
+// request that comes after the drawing of its own prompt is that prompt, not one more (drawnRaised, below).
+const drawn = new Map<string, Asked>()
 let turning = false // a main turn is going (turn.start to its turn.complete): the spinner's word is its
 let said: string | undefined // the word this turn last sent...
 let saidAt: number | undefined // ...and when
@@ -167,8 +170,10 @@ export function register(on: any) {
   on('classic.PermissionRequest', async ($: any, e: any, next: any) => {
     classic = true
     try {
-      const id = raisedFor(e)
-      if (id !== undefined) open($, id, asked.get(id)?.agent)
+      if (!drawnRaised(e)) {
+        const id = raisedFor(e)
+        if (id !== undefined) open($, id, asked.get(id)?.agent)
+      }
     } catch {}
     return next(e)
   })
@@ -320,6 +325,7 @@ function finished($: any, id: unknown, kinds: Kinds | undefined, result: any, si
   const key = typeof id === 'string' ? id : ''
   const shown = { asked: prompted.has(key), ran: ran.has(key), cut: cut.has(key), denied: denied.has(key) }
   for (const set of [prompted, ran, cut, denied, over]) set.delete(key)
+  drawn.delete(key)
   if (!result || typeof result !== 'object' || typeof result.deny === 'string' || signal?.aborted === true) return
   if (result.isError === true) {
     if (!shown.cut && !shown.denied && (!shown.asked || shown.ran)) send($, 'claude.failed')
@@ -401,11 +407,26 @@ async function drawnPrompt($: any, e: any, next: any) {
   try {
     const id = e?.props?.tool_use_id
     if (!classic && interactive && typeof id === 'string' && callers.has(id) && !ran.has(id) && !cut.has(id) &&
-        !over.has(id)) {
-      open($, id, asked.get(id)?.agent ?? callers.get(id))
+        !over.has(id) && !waits.has(id) && !answered.includes(id)) {
+      const agent = asked.get(id)?.agent ?? callers.get(id)
+      drawn.set(id, asked.get(id) ?? { tool: e.props.tool, input: e.props.input, agent })
+      open($, id, agent)
     }
   } catch {}
   return next(e)
+}
+
+// A request for a prompt already drawn and open (its drawing came before any classic event, the request late): the
+// same prompt, so no wait more — the drawn call's own stays. Taken once: a later request alike is another prompt.
+function drawnRaised(e: any) {
+  for (const [id, call] of drawn) {
+    if (!waits.has(id) || call.tool !== e?.tool_name) continue
+    if (call.agent !== undefined && e?.agent_id !== undefined && call.agent !== e.agent_id) continue
+    if (!alike(call.input, e?.tool_input)) continue
+    drawn.delete(id)
+    return true
+  }
+  return false
 }
 
 // The call a prompt is for. Among the calls whose check asked and that are still going, of that tool and loop: the
@@ -453,6 +474,7 @@ function answer($: any, id: unknown) {
   const wait = waits.get(id)
   if (!wait) return
   waits.delete(id)
+  drawn.delete(id)
   answered.push(id)
   if (answered.length > KEEP) answered.shift()
   send($, 'claude.answered', wait)
