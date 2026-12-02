@@ -63,8 +63,9 @@ or add the marketplace first and install from it: `/plugin marketplace add click
 `claude --plugin-dir ./claude-plugin`.
 
 The plugin is a mod: TypeScript that runs inside Claude Code (`claude-plugin/hooks/register.ts`). It watches
-Claude Code's own permission decision for each tool call, how Claude Code draws that call (running, as soon as you
-said yes), each Bash command as it is called (only to tell whether it is risky or deletes files), the end of each
+Claude Code's own permission decision for each tool call, the prompt Claude Code raises and draws for it (only
+which call it is for), how Claude Code draws that call (running, as soon as you said yes), each Bash command as it
+is called (only to tell whether it is risky or deletes files), the end of each
 call (whether it failed), each prompt you type (only to tell whether it is in capitals or swears), compactions,
 the spinner's word and the end of each turn, and changes none of them: nothing is blocked, rewritten or delayed.
 What it reads it keeps nowhere. It adds one slash command, `/tokentv`: `/tokentv pet` and `/tokentv snack` (they
@@ -158,10 +159,18 @@ is the picture, as for everything else TokenTV shows.
   the hand is for the prompts Claude Code actually puts to you, an ask rule's, a hook's or a question (measured
   with Claude Code 2.1.321). An older Claude Code that says its permission mode (2.1.289) is taken at its word.
 - On a computer with Claude Code managed settings (such as `/etc/claude-code/managed-settings.json` on Linux),
-  Claude Code's built-in security plugin runs first and passes the permission prompt on past the TokenTV plugin,
-  so the hand does not go up there; the bow still comes (measured with Claude Code 2.1.326, which says the plugin's
-  `classic.PermissionRequest` hook was skipped). Claude Code describes that security plugin as running first for
-  Team and Enterprise organizations too; not tried there.
+  Claude Code's built-in security plugin runs first and passes its classic hook events, the permission prompt
+  among them, on past the TokenTV plugin (Claude Code says the plugin's `classic.PermissionRequest` hook was
+  skipped), and with Claude Code 2.1.326 the hand did not go up there. With Claude Code 2.1.333 or later it does,
+  for a permission prompt and for a question: where none of those events reaches it, the mod goes by Claude Code
+  drawing the prompt in the terminal, which says which call it is for (measured with 2.1.333 on such a computer:
+  in manual mode, and for an ask rule's prompt in auto mode; again with 2.1.334). Still no hand there for a plan
+  waiting for your approval (measured with 2.1.333: its dialog came without such a drawing), nor, by Claude Code's
+  own account, for a prompt that its fullscreen view shows without the conversation above it. The bow comes either
+  way. Where the session's start or a call's PreToolUse reaches the mod before any prompt is drawn (a computer
+  without managed settings), nothing changes: the mod goes by the prompt Claude Code raises to it, as before. A
+  session goes by one of the two only: if a prompt is drawn before any such event, the drawings stay its word. Claude Code describes that security plugin as running first for Team and Enterprise organizations too;
+  not tried there.
 - With several Claude accounts on the clock, every Claude pet shows the moment: Claude Code does not say which
   account a session uses.
 - TokenTV and the agents have to run on the same computer.
