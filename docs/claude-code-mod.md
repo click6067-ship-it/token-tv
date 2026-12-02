@@ -164,11 +164,12 @@ is the picture, as for everything else TokenTV shows.
   skipped), and with Claude Code 2.1.326 the hand did not go up there. With Claude Code 2.1.333 or later it does,
   for a permission prompt and for a question: where none of those events reaches it, the mod goes by Claude Code
   drawing the prompt in the terminal, which says which call it is for (measured with 2.1.333 on such a computer:
-  in manual mode, and for an ask rule's prompt in auto mode). Still no hand there for a plan waiting for your
-  approval (measured with 2.1.333: its dialog came without such a drawing), nor, by Claude Code's own account, for
-  a prompt that its fullscreen view shows without the conversation above it. The bow comes either way. On a
-  computer without managed settings nothing changes: the mod goes by the prompt Claude Code raises to it, as
-  before. Claude Code describes that security plugin as running first for Team and Enterprise organizations too;
+  in manual mode, and for an ask rule's prompt in auto mode; again with 2.1.334). Still no hand there for a plan
+  waiting for your approval (measured with 2.1.333: its dialog came without such a drawing), nor, by Claude Code's
+  own account, for a prompt that its fullscreen view shows without the conversation above it. The bow comes either
+  way. Where the session's start or a call's PreToolUse reaches the mod before any prompt is drawn (a computer
+  without managed settings), nothing changes: the mod goes by the prompt Claude Code raises to it, as before. A
+  session goes by one of the two only: if a prompt is drawn before any such event, the drawings stay its word. Claude Code describes that security plugin as running first for Team and Enterprise organizations too;
   not tried there.
 - With several Claude accounts on the clock, every Claude pet shows the moment: Claude Code does not say which
   account a session uses.

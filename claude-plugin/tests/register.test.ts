@@ -646,7 +646,7 @@ const REQUEST_LATE = { name: 'security', tier: 'prepend' as const, register(on: 
   on('classic.PermissionDenied', () => ({}))
 } }
 
-test('a prompt drawn before any classic event and then raised is one wait, the drawn call\'s own, among two calls alike',
+test('once a prompt is drawn before any classic event, the drawings are the mod\'s word: a request, however late, opens nothing',
   { plugins: [REQUEST_LATE] }, async ($: any, on: any) => {
     const pc = computer(on)
     const { call: earlier } = await unheard($, pc, 'late-a')
@@ -657,16 +657,19 @@ test('a prompt drawn before any classic event and then raised is one wait, the d
     await raises($) // its own request, after the drawing: the same prompt, not one more
     await flush()
     expect(pc.moments()).toEqual(['claude.ask'])
-    await raises($) // a request alike once that one is taken is another prompt: the earlier call's, as on main
-    await flush()
-    expect(pc.moments()).toEqual(['claude.ask', 'claude.ask'])
-    pc.release('late-b') // the drawn call ends: its wait closes, the other stays
+    pc.release('late-b') // the drawn call ends: nothing is left open
     await later
     await flush()
-    expect(pc.moments()).toEqual(['claude.ask', 'claude.ask', 'claude.answered'])
-    await single($, row('late-a', { isRunning: true })) // "Yes" to the earlier: nothing is left open
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+    await raises($) // a request later still (its own, very late, or the other call's): no wait on a guess
     await flush()
-    expect(pc.moments()).toEqual(['claude.ask', 'claude.ask', 'claude.answered', 'claude.answered'])
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered'])
+    await asks($, 'late-a') // the other call's prompt, drawn: its own wait, though a classic event has now been heard
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered', 'claude.ask'])
+    await single($, row('late-a', { isRunning: true })) // "Yes" to it
+    await flush()
+    expect(pc.moments()).toEqual(['claude.ask', 'claude.answered', 'claude.ask', 'claude.answered'])
     pc.release('late-a')
     await earlier
   })
