@@ -723,7 +723,7 @@ test('a prompt or a command of megabytes is read in its head only: the call goes
   expect(pc.calls.map((c: any) => c.command)).toEqual([command]) // passed on whole
 })
 
-test('a command of many small parts is read in one pass: each reaches Claude Code within 100 ms',
+test('a command of many small parts is read in one pass: each reaches Claude Code within 300 ms',
   async ($: any, on: any) => {
     const pc = computer(on)
     const LONG: [string, string, string[]][] = [ // (what, the command, the names it brings)
@@ -739,10 +739,11 @@ test('a command of many small parts is read in one pass: each reaches Claude Cod
     ]
     expect(LONG[0]![1].length).toBe(125_000)
     for (const [k, [what, command, names]] of LONG.entries()) {
-      // The fastest of three goes: a busy computer is slow once (the first shape takes 40 ms on an idle one), a
-      // second pass over the command is slow every time (1.1 s).
+      // The fastest of three goes: a busy computer is slow once, a second pass over the command is slow every time
+      // (1.1 s with the JIT). Claude Code 2.1.339 runs a mod's own code without a JIT, so the one pass takes two to
+      // seven times as long there: the first shape 106 to 129 ms on a computer where 2.1.337 takes it in 18 to 23.
       let fastest = Infinity
-      for (let n = 0; n < 3 && !(fastest < 100); n++) {
+      for (let n = 0; n < 3 && !(fastest < 300); n++) {
         const before = pc.sent.length
         const at = pc.reached.length
         const started = Date.now()
@@ -755,7 +756,7 @@ test('a command of many small parts is read in one pass: each reaches Claude Cod
         await flush()
         expect([what, pc.moments().slice(before)]).toEqual([what, names])
       }
-      expect([what, fastest < 100]).toEqual([what, true])
+      expect([what, fastest < 300]).toEqual([what, true])
     }
   })
 
