@@ -740,8 +740,8 @@ test('a command of many small parts is read in one pass: each reaches Claude Cod
     expect(LONG[0]![1].length).toBe(125_000)
     for (const [k, [what, command, names]] of LONG.entries()) {
       // The fastest of three goes: a busy computer is slow once, a second pass over the command is slow every time
-      // (1.1 s with the JIT). Claude Code 2.1.339 runs a mod's own code without a JIT, so the one pass takes four to
-      // six times as long there: the first shape 105 to 142 ms on a computer where 2.1.337 takes it in 19 to 30.
+      // (1.1 s with the JIT). Claude Code 2.1.339 runs a mod's own code without a JIT, so the one pass takes two to
+      // seven times as long there: the first shape 106 to 129 ms on a computer where 2.1.337 takes it in 18 to 23.
       let fastest = Infinity
       for (let n = 0; n < 3 && !(fastest < 300); n++) {
         const before = pc.sent.length
