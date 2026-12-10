@@ -51,15 +51,29 @@ const asked = new Map<string, Asked>()
 const callers = new Map<string, string | undefined>() // tool_use_id -> the subagent making a call now, if one is
 const answered: string[] = []
 let interactive = true // false in `claude -p` and the SDK: nobody sits at a dialog there
+// Whether Claude Code's classic events reach this plugin at all: SessionStart as a session starts, PreToolUse before
+// every call, and so before any prompt for it. On a computer with managed settings Claude Code's own security
+// plugin runs first and takes them all past every other plugin (measured in 2.1.333: it says this plugin's
+// classic.SessionStart, classic.PreToolUse and classic.PermissionRequest hooks were each skipped; 2.1.326 said so of
+// PermissionRequest), so no prompt is raised to the mod there. Only there does the mod go by the prompt as Claude
+// Code draws it (drawnPrompt, below).
+let classic = false
+// Whether a drawing opened a wait before any classic event was heard: then the drawings are the mod's word for the
+// rest of the session, and a prompt's request (which names no call) opens nothing. One path a session, so a prompt
+// is never one wait by each. (Seen only where a plugin ahead of the mod takes a session's start and each call's
+// PreToolUse past it but lets requests through: without one the mod hears a call's PreToolUse before its prompt.)
+let drawnFirst = false
 let mode: string | undefined // the permission mode, where Claude Code says it (2.1.289 did; 2.1.321 does not)
 let lastTurn: string | undefined
 let queue: Promise<void> = Promise.resolve() // what is told goes out in the order it happened
 // What a call that is still going has shown of itself, kept only till it ends: whether it asked you, ran (drawn
-// running, or Claude Code's PostToolUseFailure for it), was cut short, or refused by a rule, a hook or auto mode.
+// running, or Claude Code's PostToolUseFailure for it), was cut short, or refused by a rule, a hook or auto mode;
+// and whether its row was drawn with its output (it is over on the screen: nobody is asked about it any more).
 const prompted = new Set<string>()
 const ran = new Set<string>()
 const cut = new Set<string>()
 const denied = new Set<string>()
+const over = new Set<string>()
 let turning = false // a main turn is going (turn.start to its turn.complete): the spinner's word is its
 let said: string | undefined // the word this turn last sent...
 let saidAt: number | undefined // ...and when
@@ -106,6 +120,7 @@ export function register(on: any) {
   // call (2.1.289). Claude Code 2.1.321 says neither; there the prompt itself tells (PermissionRequest, below).
   on('classic.SessionStart', noteMode)
   on('classic.PreToolUse', async ($: any, e: any, next: any) => {
+    classic = true
     if (typeof e?.permission_mode === 'string') mode = e.permission_mode
     const verdict = await next(e)
     try {
@@ -117,12 +132,14 @@ export function register(on: any) {
   // A call that failed: one loop of Clawd dizzy, if it ran (not one you refused, nor one cut short). Claude Code
   // says which of its failures were interruptions; and when auto mode's classifier (or a rule) refused one.
   on('classic.PostToolUseFailure', async ($: any, e: any, next: any) => {
+    classic = true
     try {
       note(e?.is_interrupt === true ? cut : ran, e?.tool_use_id)
     } catch {}
     return next(e)
   })
   on('classic.PermissionDenied', async ($: any, e: any, next: any) => {
+    classic = true
     try {
       note(denied, e?.tool_use_id)
     } catch {}
@@ -153,12 +170,25 @@ export function register(on: any) {
   // (measured in 2.1.321: about 20 ms after the check; its settings hooks answer nothing and the dialog stays
   // yours). One wait, once per call however often it is raised. The request passes on untouched.
   on('classic.PermissionRequest', async ($: any, e: any, next: any) => {
+    classic = true
     try {
-      const id = raisedFor(e)
+      const id = drawnFirst ? undefined : raisedFor(e)
       if (id !== undefined) open($, id, asked.get(id)?.agent)
     } catch {}
     return next(e)
   })
+
+  // Where no prompt is raised to the mod (managed settings: `classic`, above), the prompt as Claude Code draws it,
+  // from 2.1.333: a tool's permission prompt has a site of its own on the terminal (`Ask`), and the drawing of a
+  // question's dialog (`AskUserQuestion`) names its call. Either says which call it is for (measured in 2.1.333,
+  // 2026-12-01, on a computer with managed settings: the check said `ask` and the prompt was drawn about 50 to
+  // 300 ms later, in manual mode and for an ask rule in auto mode; a call auto mode let run without asking drew
+  // none). Nothing is drawn above the prompt: it passes on as it came. Where prompts are raised to the mod, these
+  // drawings are passed on and nothing more: the request stays the one thing the mod goes by, as before. An older
+  // Claude Code draws no `Ask` and names no call in a question's drawing; a plan to approve, and a prompt the
+  // fullscreen view shows without the conversation, are drawn at neither.
+  on('ui.render', { component: 'Ask' }, drawnPrompt)
+  on('ui.render', { component: 'AskUserQuestion' }, drawnPrompt)
 
   // Your answer, as it happens: Claude Code draws the asked call's row again the moment you answer, running (you
   // said yes) or with its result (you said no). Measured in Claude Code 2.1.289 (2026-11-01): the asked call's
@@ -171,6 +201,7 @@ export function register(on: any) {
       for (const call of calls) {
         if (call?.isRunning === true) note(ran, call.tool_use_id) // (it ran: a failure now is the tool's own)
         if (call?.isInterrupted === true) note(cut, call.tool_use_id)
+        if (call?.output != null) note(over, call.tool_use_id)
         if (waits.has(call?.tool_use_id) && (call.isRunning === true || call.output != null)) {
           answer($, call.tool_use_id)
         }
@@ -293,7 +324,7 @@ function note(set: Set<string>, id: unknown) {
 function finished($: any, id: unknown, kinds: Kinds | undefined, result: any, signal: any) {
   const key = typeof id === 'string' ? id : ''
   const shown = { asked: prompted.has(key), ran: ran.has(key), cut: cut.has(key), denied: denied.has(key) }
-  for (const set of [prompted, ran, cut, denied]) set.delete(key)
+  for (const set of [prompted, ran, cut, denied, over]) set.delete(key)
   if (!result || typeof result !== 'object' || typeof result.deny === 'string' || signal?.aborted === true) return
   if (result.isError === true) {
     if (!shown.cut && !shown.denied && (!shown.asked || shown.ran)) send($, 'claude.failed')
@@ -338,6 +369,7 @@ async function soundOn($: any) {
 }
 
 async function noteMode($: any, e: any, next: any) {
+  classic = true
   if (typeof e?.permission_mode === 'string') mode = e.permission_mode
   return next(e)
 }
@@ -364,6 +396,22 @@ function open($: any, id: string, agent: string | undefined) {
   note(prompted, id)
   send($, 'claude.ask', wait)
   if (first) cue($, 'wait')
+}
+
+// A prompt drawn (it says which call it is for), in a session whose prompts are not raised to the mod: that call's
+// wait, once. Only for a call of this session that is still going: one forwarded here from another session or agent
+// ends where this session does not see, and its wait would stay. Not for a call already drawn running, cut short or
+// with its output (nobody is asked about that one any more), nor in a run with nobody at a dialog.
+async function drawnPrompt($: any, e: any, next: any) {
+  try {
+    const id = e?.props?.tool_use_id
+    if ((drawnFirst || !classic) && interactive && typeof id === 'string' && callers.has(id) && !ran.has(id) &&
+        !cut.has(id) && !over.has(id)) {
+      drawnFirst = true
+      open($, id, asked.get(id)?.agent ?? callers.get(id))
+    }
+  } catch {}
+  return next(e)
 }
 
 // The call a prompt is for. Among the calls whose check asked and that are still going, of that tool and loop: the
