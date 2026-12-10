@@ -74,6 +74,7 @@ class ThemesEndpointTests(unittest.TestCase):
         self.assertEqual({t['id'] for t in themes['themes'] if t['installed']}, set(STYLES))  # adding a face needs no test edit
         html = (out / 'index.html').read_text(encoding='utf-8')
         self.assertIn('data-demo', html)
+        self.assertIn('<a class="brand" href="./"', html)  # also works under the GitHub Pages /token-tv/ path
         self.assertIn('id="gallery"', html)
         self.assertNotIn('★', html)  # no star request in the demo bar
 

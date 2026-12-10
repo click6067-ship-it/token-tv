@@ -5,11 +5,10 @@ not "probably fine".
 
 ## Buying a clock
 
+The author paid $5 on AliExpress. One reader found a €12.49 listing. Another saw the $5 price only with a bundle. Check the price for one clock, including shipping, and look for a photo-upload page before ordering. [Regional listing](https://news.ycombinator.com/item?id=50653743) · [Bundle price report](https://news.ycombinator.com/item?id=50674315)
+
 - **What to look for:** a 240×240 Wi-Fi desk clock in the GeekMagic SmallTV style whose web page has a photo album
   (photo upload) page. TokenTV draws by uploading pictures there, so that page matters more than the brand.
-- **Price:** these usually sell for about US$5–13 on AliExpress, depending on region, shipping and deals. The
-  crossed-out "original" price is not a guide; compare the checkout price with shipping. The author's SD_PRO cost
-  about US$4 (₩5,650). geekmagic.com, a separate shop, lists the Ultra at about US$20.
 - **From the maker:** to buy from GeekMagic itself, use the shop linked from its site [geekmagic.cc](https://geekmagic.cc)
   or the authorized AliExpress stores at the top of its [smalltv-ultra README](https://github.com/GeekMagicClock/smalltv-ultra).
   TokenTV is a community project with no tie to GeekMagic, and these are plain links, not affiliate links. Buying
@@ -30,7 +29,7 @@ card yet.
 
 | Field | |
 | --- | --- |
-| Clock | A SmallTV-style Wi-Fi clock bought on a Korean AliExpress discount (receipt: ₩5,650; prices vary by region) |
+| Clock | A $5 SmallTV-style Wi-Fi clock bought on AliExpress in Korea |
 | Firmware | Stock, with the **SD_PRO** web UI and a photo album; it reports no version number |
 | What TokenTV uses | `/theme/list`, `/photo/list`, `/photo/upload`, photo theme id `2` |
 | Still / GIF | Both: still faces and the animated GIF faces (Arcade, Space) |
