@@ -13,6 +13,7 @@ Where TokenTV has been written about, listed or built on. Add yours at the botto
 - **Techpresso** newsletter, [26 Nov 2026](https://techpresso.co/archives/techpresso-20261126-7), and Toa Radar No. 44 the same day
 - **Jurly** on [X](https://x.com/jurlycat/status/2125646237794017337), 26 Nov 2026, and **老谭** on [X](https://x.com/laotan/status/2126906751434056035) (Chinese), 29 Nov 2026
 - **technickr.de** on [Threads](https://www.threads.com/@technickr.de/post/DgkjYLDCN2-/) (German), 5 Dec 2026
+- **LINUX Unplugged** podcast, [episode 696](https://www.jupiterbroadcasting.com/show/linux-unplugged/696/) from 1:08:05, 7 Dec 2026, read out from a listener's message
 - The author's own write-up on [Hackster](https://www.hackster.io/click6067/claude-and-codex-usage-on-a-5-wi-fi-clock-stock-firmware-65b8e4)
 
 ## Built by others
@@ -22,6 +23,7 @@ Where TokenTV has been written about, listed or built on. Add yours at the botto
 
 - **yethihahtwe** added support for the GeekMagic SmallTV-Ultra ([#7](https://github.com/click6067-ship-it/token-tv/pull/7)) and later checked it on the 9.1.54 pre-release firmware, with a video.
 - **okalentiev** made the **Pixel Retro Dual** face (5-hour and weekly limits side by side) and the backup for brand-new Ultra units.
+- **nimmo** made an animated LCARS theme and a Nix flake ([token-tv-nix](https://forge.nimmog.uk/nimmo/token-tv-nix), [the theme looping](https://forge.nimmog.uk/nimmo/token-tv-nix/-/blob/main/previews/lcars-cycle.gif)).
 
 ## Writing about it or making a video?
 
