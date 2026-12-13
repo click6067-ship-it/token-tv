@@ -218,7 +218,108 @@ def _render_mascot(session, position, total, now, held=False):
     return cv.finish()
 
 
+CODEX = BRAND['codex'][1]  # the light Codex lavender, for ink on a dark screen
+CODEX_NOW = '#cdd0ff'
+
+
+def _action_icon(draw, x, y, kind):
+    """A 12x12 mark for an action: $ for a command, a page for a file, a dot in a ring for a tool, a bubble for a
+    message (drawn as shapes: no glyph needed)."""
+    if kind == 'command':
+        draw.line((x, y + 1, x + 6, y + 6, x, y + 11), fill=CODEX, width=2)
+        draw.line((x + 7, y + 11, x + 12, y + 11), fill=CODEX, width=2)
+    elif kind == 'file':
+        draw.polygon(((x + 1, y), (x + 8, y), (x + 11, y + 3), (x + 11, y + 12), (x + 1, y + 12)), outline=CODEX, width=1)
+        draw.line((x + 3, y + 6, x + 9, y + 6), fill=CODEX)
+        draw.line((x + 3, y + 9, x + 9, y + 9), fill=CODEX)
+    elif kind == 'tool':
+        draw.ellipse((x, y, x + 11, y + 11), outline=CODEX, width=2)
+        draw.ellipse((x + 4, y + 4, x + 7, y + 7), fill=CODEX)
+    else:
+        draw.rounded_rectangle((x, y, x + 12, y + 8), radius=3, outline=CODEX, width=1)
+        draw.polygon(((x + 3, y + 8), (x + 3, y + 12), (x + 7, y + 8)), fill=CODEX)
+
+
+def _codex_headline(session):
+    """(label, text, kind, the actions left for the lines below, newest first): what Codex is doing now, waits for,
+    died on, or did last; the action used for the main line is not repeated below it."""
+    actions = list(session.actions)
+    used = len(actions) - 1 if actions else None
+    if session.state == 'stopped' and session.error:
+        label, text, kind, used = 'ERROR', session.error, 'message', None
+    elif session.state == 'stopped' and session.waiting:
+        used = next((n for n in range(len(actions) - 1, -1, -1) if actions[n][0] == 'message'), None)
+        label, kind = 'WAITING FOR YOU', 'message'
+        text = actions[used][1] if used is not None else 'Codex asked you something'
+    else:
+        label = {'done': 'DONE', 'stopped': 'NO NEWS'}.get(session.state, 'NOW')
+        kind, text = actions[used] if used is not None else ('message', 'No actions yet')
+    rest = [action for n, action in enumerate(actions) if n != used][::-1]
+    return label, text, kind, rest
+
+
+def _codex_counts(session):
+    commands, files = session.turn_commands, session.turn_files
+    return f"{commands} cmd{'' if commands == 1 else 's'} · {files} file{'' if files == 1 else 's'}"
+
+
+def _render_codex_list(session, position, total, now, held=False):
+    cv = Canvas(BACKGROUND)
+    y = _top(cv, session, now)
+    cv.draw.rectangle((0, y, 239, y + 31), fill='#15162b')
+    cv.draw.line((0, y + 31, 239, y + 31), fill='#3b3f7a')
+    asked = session.state == 'working' and session.waiting
+    tag_w = cv.draw.textlength('ASKED YOU', font=_pixel(8)) + 6 if asked else 0
+    if asked:
+        cv.text((233, y + 12), 'ASKED YOU', _pixel(8), CODEX, anchor='ra')
+    cv.text((7, y + 2), _fit(cv.draw, session.title, _text(28), 226 - tag_w), _text(28), INK)
+    counts = _codex_counts(session)
+    counts_w = cv.draw.textlength(counts, font=_text(20))
+    cv.text((233, y + 35), counts, _text(20), DIM, anchor='ra')
+    cv.text((7, y + 35), _fit(cv.draw, session.project, _text(20), 220 - counts_w), _text(20), DIM)
+    label, text, kind, earlier = _codex_headline(session)
+    cv.text((7, y + 60), label, _pixel(10), CODEX)
+    _action_icon(cv.draw, 8, y + 82, kind)
+    lines = _wrap(cv.draw, text, _text(30), 206, 2)
+    for n, line in enumerate(lines):
+        cv.text((27, y + 73 + n * 25), line, _text(30), CODEX_NOW)
+    top = y + 75 + 25 * len(lines)
+    rows = max(0, (FOOT - top) // 24)
+    for n, (what, said) in enumerate(earlier[:rows]):
+        _action_icon(cv.draw, 8, top + n * 24 + 7, what)
+        cv.text((27, top + n * 24), _fit(cv.draw, said, _text(24), 207), _text(24), '#9aa4b1')
+    _footer(cv, session, position, total, now, held)
+    return cv.finish()
+
+
+def _render_codex_mascot(session, position, total, now, held=False):
+    cv = Canvas(BACKGROUND)
+    y = _top(cv, session, now)
+    place_bot(cv.ink, bot_sprite('codex', 56, 44), (6, y + 6, 56, 44))
+    for n, line in enumerate(_wrap(cv.draw, session.title, _text(24), 166, 2)):
+        cv.text((68, y + 2 + n * 20), line, _text(24), INK)
+    cv.text((68, y + 44), _fit(cv.draw, f'{session.project} · {_codex_counts(session)}', _text(20), 166), _text(20), DIM)
+    label, text, kind, earlier = _codex_headline(session)
+    if session.state == 'working' and session.waiting:
+        label = 'NOW · ASKED YOU'
+    box_top = y + 68
+    lines = _wrap(cv.draw, text, _text(30), 216, 2)
+    box_bottom = box_top + 24 + 25 * len(lines)
+    cv.draw.rounded_rectangle((5, box_top, 234, box_bottom), radius=5, fill='#15162b', outline='#3b3f7a')
+    cv.text((13, box_top + 7), label, _pixel(10), CODEX)
+    for n, line in enumerate(lines):
+        cv.text((13, box_top + 19 + n * 25), line, _text(30), CODEX_NOW)
+    top = box_bottom + 7
+    rows = max(0, (FOOT - top) // 24)
+    for n, (what, said) in enumerate(earlier[:rows]):
+        _action_icon(cv.draw, 8, top + n * 24 + 7, what)
+        cv.text((27, top + n * 24), _fit(cv.draw, said, _text(24), 207), _text(24), '#9aa4b1')
+    _footer(cv, session, position, total, now, held)
+    return cv.finish()
+
+
 RENDERERS = {'list': _render_list, 'mascot': _render_mascot}
+CODEX_RENDERERS = {'list': _render_codex_list, 'mascot': _render_codex_mascot}
 
 
 def render_session(session, style, position, total, now, held=False):
@@ -226,7 +327,8 @@ def render_session(session, style, position, total, now, held=False):
     screen 1), or held on the clock (`held`: HOLD in place of the numbers)."""
     if style not in RENDERERS:
         raise ValueError('Unknown session screen style')
-    return RENDERERS[style](session, position, total, now, held)
+    drawers = CODEX_RENDERERS if getattr(session, 'kind', 'claude') == 'codex' else RENDERERS
+    return drawers[style](session, position, total, now, held)
 
 
 FACE_STILL_MS = 6000  # a still face's turn in the loop

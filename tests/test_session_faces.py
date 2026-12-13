@@ -78,6 +78,57 @@ class RenderSessionTests(unittest.TestCase):
             render_session(session('working'), 'grid', 1, 1, NOW)
 
 
+ACTIONS = (('command', 'npm test'), ('file', 'importer.py +2'), ('tool', 'github.search'),
+           ('message', 'All checks passed, opening the PR'))
+
+
+def codex(state, waiting=False, error=None, actions=ACTIONS, title='Fix the importer'):
+    return Session(key='rollout-x.jsonl', title=title, tasks=(), state=state, last_activity=NOW - 60, kind='codex',
+                   project='cotesaude', actions=actions, turn_commands=7, turn_files=3, waiting=waiting, error=error)
+
+
+class CodexScreenTests(unittest.TestCase):
+    CASES = {'working': codex('working'), 'asked': codex('working', waiting=True),
+             'waiting': codex('stopped', waiting=True), 'error': codex('stopped', error='usage limit reached'),
+             'done': codex('done')}
+
+    def test_both_styles_for_every_state(self):
+        for style in SESSION_STYLES:
+            for name, s in self.CASES.items():
+                image = render_session(s, style, 2, 3, NOW)
+                self.assertEqual((image.size, image.mode), ((240, 240), 'RGB'), (style, name))
+
+    def test_only_stopped_has_the_red_band(self):
+        for style in SESSION_STYLES:
+            for name, s in self.CASES.items():
+                band = red_band(render_session(s, style, 2, 3, NOW))
+                if s.state == 'stopped':
+                    self.assertGreater(band, 500, (style, name))
+                else:
+                    self.assertLess(band, 50, (style, name))
+
+    def test_states_look_different(self):
+        for style in SESSION_STYLES:
+            drawn = {name: render_session(s, style, 2, 3, NOW).tobytes() for name, s in self.CASES.items()}
+            self.assertEqual(len(set(drawn.values())), len(drawn), style)  # asked, waiting, error and done all show
+
+    def test_not_a_claude_screen(self):
+        claude = Session(key='k', title='Fix the importer', tasks=(), state='working', last_activity=NOW - 60)
+        self.assertNotEqual(render_session(codex('working'), 'list', 2, 3, NOW).tobytes(),
+                            render_session(claude, 'list', 2, 3, NOW).tobytes())
+
+    def test_long_command_with_line_breaks(self):
+        long = codex('working', actions=(('command', 'Get-ChildItem -Recurse\n| Where-Object Length -gt 1MB ' * 8),))
+        for style in SESSION_STYLES:
+            self.assertEqual(render_session(long, style, 2, 3, NOW).size, (240, 240))
+
+    def test_hold_and_no_actions(self):
+        for style in SESSION_STYLES:
+            self.assertNotEqual(render_session(codex('working'), style, 2, 3, NOW, held=True).tobytes(),
+                                render_session(codex('working'), style, 2, 3, NOW).tobytes())
+            render_session(codex('working', actions=()), style, 2, 3, NOW)
+
+
 class KeyNumberTests(unittest.TestCase):
     def test_loop_screens_are_numbered_like_the_keys(self):
         sessions = [session('stopped', key='a'), session('working', key='b')]
@@ -141,7 +192,9 @@ class DemoTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             self.assertEqual(cli.demo(argparse.Namespace(out=str(out), scale=1)), 0)
         for name in ('demo-sessions-list.png', 'demo-sessions-list-stopped.png',
-                     'demo-sessions-mascot.png', 'demo-sessions-mascot-stopped.png'):
+                     'demo-sessions-mascot.png', 'demo-sessions-mascot-stopped.png',
+                     'demo-sessions-codex-list.png', 'demo-sessions-codex-list-stopped.png',
+                     'demo-sessions-codex-mascot.png', 'demo-sessions-codex-mascot-stopped.png'):
             with Image.open(out / name) as image:
                 self.assertEqual(image.size, (240, 240), name)
 
