@@ -44,8 +44,8 @@ def post(root, body):
 
 
 def own_claude_home(test, home):
-    """The default Claude home is `home` for this test: never the computer's own ~/.claude."""
-    patcher = mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(home)})
+    """The default Claude home is `home` for this test, and Codex's is inside it: never the computer's own."""
+    patcher = mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(home), 'CODEX_HOME': str(home / 'codex')})
     patcher.start()
     test.addCleanup(patcher.stop)
 
@@ -156,9 +156,10 @@ class LoopTests(unittest.TestCase):
 
     def setUp(self):
         self.home = temp_dir(self)
-        patcher = mock.patch.object(live, 'homes_from_config', return_value=[self.home])
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (('homes_from_config', [self.home]), ('codex_homes', [])):
+            patcher = mock.patch.object(live, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def switch_on(self, rig, style='list'):
         conn = http.client.HTTPConnection('127.0.0.1', rig.port, timeout=5)

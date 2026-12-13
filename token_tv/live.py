@@ -38,6 +38,7 @@ from token_tv.update import UpdateNotice
 from token_tv.web_assets import HTML, ASSETS, asset
 from token_tv.sources import load_config
 from token_tv.session_faces import SESSION_STYLES, render_session, session_loop
+from token_tv.codex_sessions import codex_homes
 from token_tv.sessions import SessionReader, homes_from_config
 from token_tv.state import ACTIVE_SECONDS, MIN_FETCH_SECONDS, UsageStore
 
@@ -382,7 +383,7 @@ class DisplayPreferences:
         self.changed = Wake()
         self.trouble = None  # why pictures do not reach the clock now, for the dashboard
         self.sessions = session_choice(config.get('session_screens'))
-        self.reader = SessionReader(homes_from_config(config))  # read only while the session screens are on
+        self.reader = SessionReader(homes_from_config(config), codex_homes(config))  # read only while the screens are on
         self.reading = threading.Lock()
         self.held = None  # the screen a key holds on the clock: {'screen', 'key', 'title'}; kept in memory only
         self.hold_count = 0  # moves with every change of what is held: a picture waiting for its loop's end redraws

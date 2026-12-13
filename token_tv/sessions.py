@@ -228,14 +228,19 @@ def homes_from_config(config):
 class SessionReader:
     """The sessions of `homes` worth a screen. A history file is read again only once its size or time changes."""
 
-    def __init__(self, homes):
+    def __init__(self, homes, codex_homes=()):
         self.homes = [Path(h) for h in homes]
+        self.codex_homes = [Path(h) for h in codex_homes]
         self.seen = {}  # path -> ((size, mtime_ns), SessionLog)
+        self.codex = {}  # path -> CodexLog, read a little at a time
+        self.titles = {}  # codex home -> ((size, mtime_ns), {thread id: title})
 
     def session(self, key, now):
         """The session whose history is `key` as it stands at `now`, read from the cache when unchanged; None when the
         file is gone or unreadable, or the session is worth no screen any more (classify)."""
         path = Path(key)
+        if path.name.startswith('rollout-'):  # a Codex history
+            return self.codex_session(path, now)
         try:
             stat = path.stat()
         except OSError:
@@ -268,4 +273,45 @@ class SessionReader:
                 if session is not None:
                     found.append(session)
         self.seen = kept
+        found += self.codex_sessions(now)
         return select(found)
+
+    def codex_title(self, home, session_id):
+        """A Codex thread's title from <home>/session_index.jsonl, read again only when that file changes."""
+        from token_tv.codex_sessions import codex_titles
+        index = home / 'session_index.jsonl'
+        try:
+            stat = index.stat()
+            mark = (stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            mark = None
+        cached = self.titles.get(str(home))
+        if not cached or cached[0] != mark:
+            cached = (mark, codex_titles(home) if mark else {})
+            self.titles[str(home)] = cached
+        return cached[1].get(session_id)
+
+    def codex_session(self, path, now):
+        from token_tv.codex_sessions import CodexLog, classify_codex, read_codex
+        home = next((h for h in self.codex_homes if str(path).startswith(str(h))), path.parents[4])
+        log = read_codex(self.codex.get(str(path)) or CodexLog(), path)
+        self.codex[str(path)] = log
+        return classify_codex(log, self.codex_title(home, log.session_id), now)
+
+    def codex_sessions(self, now):
+        """The Codex sessions worth a screen: histories changed in the last STOPPED_KEEP, each read from where the last
+        read stopped."""
+        found, kept = [], {}
+        for home in self.codex_homes:
+            for path in home.glob('sessions/*/*/*/rollout-*.jsonl'):
+                try:
+                    if path.stat().st_mtime < now - STOPPED_KEEP:
+                        continue
+                except OSError:
+                    continue
+                session = self.codex_session(path, now)
+                kept[str(path)] = self.codex[str(path)]
+                if session is not None:
+                    found.append(session)
+        self.codex = kept
+        return found

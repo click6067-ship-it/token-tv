@@ -1,13 +1,17 @@
 """Codex sessions on the clock: reading a Codex history a little at a time (synthetic histories only)."""
 import json
 import os
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 from helpers import temp_dir
+from test_screen_hold import write_session
 from token_tv import codex_sessions
+from token_tv.live import DisplayPreferences
+from token_tv.sessions import SessionReader
 from token_tv.codex_sessions import CodexLog, classify_codex, codex_homes, codex_titles, read_codex
 
 T0 = datetime(2026, 12, 13, 10, tzinfo=timezone.utc).timestamp()
@@ -167,6 +171,68 @@ class CodexHomesTests(unittest.TestCase):
             self.assertEqual(codex_homes(config), [default, Path('~/b').expanduser()])
         with mock.patch.dict(os.environ, {'CODEX_HOME': '~/elsewhere'}):
             self.assertEqual(codex_homes({}), [Path('~/elsewhere').expanduser()])
+
+
+def rollout(home, name, lines):
+    path = Path(home) / 'sessions' / '2026' / '12' / '13' / f'rollout-{name}.jsonl'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(''.join(lines), encoding='utf-8', newline='')
+    return path
+
+
+def live_stamp(seconds_ago):
+    return datetime.fromtimestamp(time.time() - seconds_ago, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+
+
+def live_line(kind, payload, ago):
+    return json.dumps({'timestamp': live_stamp(ago), 'type': kind, 'payload': payload}) + '\n'
+
+
+def codex_working(home, name, ago=20):
+    return rollout(home, name, [live_line('session_meta', {'id': name, 'cwd': f'C:\\work\\{name}', 'source': 'vscode',
+                                                           'originator': 'Codex Desktop'}, ago + 5),
+                                live_line('event_msg', {'type': 'task_started'}, ago + 4),
+                                live_line('event_msg', {'type': 'item_completed', 'item': {
+                                    'type': 'CommandExecution', 'command': ['pwsh.exe', '-Command', 'npm test']}}, ago)])
+
+
+def codex_done(home, name, ago=20):
+    path = codex_working(home, name, ago + 1)
+    with path.open('a', encoding='utf-8', newline='') as f:
+        f.write(live_line('event_msg', {'type': 'task_complete'}, ago))
+    return path
+
+
+class QueueTests(unittest.TestCase):
+    def setUp(self):
+        self.claude = temp_dir(self)
+        self.codex = temp_dir(self)
+        patcher = mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(self.claude), 'CODEX_HOME': str(self.codex)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_one_queue_for_both(self):
+        write_session(self.claude, 'c', 'Claude stopped', time.time() - 60, ended=True)
+        codex_working(self.codex, 'w1', 10)
+        codex_working(self.codex, 'w2', 30)
+        codex_done(self.codex, 'd1', 5)
+        chosen = SessionReader([self.claude], [self.codex]).read(time.time())
+        self.assertEqual([(s.kind, s.state) for s in chosen], [('claude', 'stopped'), ('codex', 'working'), ('codex', 'working')])
+        self.assertEqual({s.project for s in chosen if s.kind == 'codex'}, {'w1', 'w2'})
+
+    def test_codex_session_can_be_held(self):
+        codex_working(self.codex, 'w1', 10)
+        path = self.claude.parent / 'config.json'
+        config = {'accounts': [], 'display_style': 'digital', 'session_screens': {'enabled': True, 'style': 'list'}}
+        prefs = DisplayPreferences(path, config)
+        prefs.hold_screen(2, time.time())
+        kind, held, screen = prefs.held_view(time.time() + 1)
+        self.assertEqual((kind, held.kind, held.project, screen), ('session', 'codex', 'w1', 2))
+
+    def test_missing_codex_home_shows_claude_only(self):
+        write_session(self.claude, 'c', 'Claude working', time.time() - 30)
+        chosen = SessionReader([self.claude], [self.codex / 'nope']).read(time.time())
+        self.assertEqual([s.kind for s in chosen], ['claude'])
 
 
 if __name__ == '__main__':

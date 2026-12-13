@@ -180,9 +180,10 @@ class ClockHoldTests(unittest.TestCase):
 
     def setUp(self):
         self.home = temp_dir(self)
-        patcher = mock.patch.object(live, 'homes_from_config', return_value=[self.home])
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (('homes_from_config', [self.home]), ('codex_homes', [])):
+            patcher = mock.patch.object(live, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         now = time.time()
         write_session(self.home, 'a', 'Alpha', now - 30)
         write_session(self.home, 'b', 'Beta', now - 20)
