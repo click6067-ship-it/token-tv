@@ -154,7 +154,7 @@ def _parse(path):
 
 
 IDLE_STOP = 600  # seconds without news before a session whose turn has not ended counts as stopped (the user's pick)
-STOPPED_KEEP = 7200  # a stopped session stays on the clock this long after it last did something
+STOPPED_KEEP = 900  # a stopped session stays on the clock this long after it last did something (15 min)
 DONE_KEEP = 600  # a finished session stays this long after it last did something
 MAX_SESSIONS = 3
 
