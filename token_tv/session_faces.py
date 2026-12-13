@@ -4,8 +4,12 @@ A screen says, from across a desk, whether a session is moving, done or stuck: i
 done, what it is doing and what is left. A stopped one (tasks left, nothing happening) gets a red band. Durations
 move in ten-minute steps (sessions.elapsed_label), so time passing alone changes no picture sooner.
 """
-from PIL import Image, ImageDraw
+import io
 
+from PIL import Image
+
+from token_tv import gif
+from token_tv.device import LIMITS
 from token_tv.display import BRAND
 from token_tv.sessions import elapsed_label
 from token_tv.themes import Canvas, bot_sprite, face, place_bot
@@ -202,3 +206,57 @@ def render_session(session, style, position, total, now):
     if style not in RENDERERS:
         raise ValueError('Unknown session screen style')
     return RENDERERS[style](session, position, total, now)
+
+
+FACE_STILL_MS = 6000  # a still face's turn in the loop
+SESSION_MS = 6000
+STOPPED_MS = 10000  # a stopped session stays longer: it is the one to notice
+GIF_LIMIT = LIMITS['tokentv.gif'][0]
+
+
+def _face_frames(face):
+    """The usual face as (RGB frame, ms) pairs: a still picture once for FACE_STILL_MS, a GIF frame by frame."""
+    with Image.open(io.BytesIO(face)) as image:
+        if face[:4] != b'GIF8':
+            return [(image.convert('RGB'), FACE_STILL_MS)]
+        frames = []
+        for n in range(getattr(image, 'n_frames', 1)):
+            image.seek(n)
+            frames.append((image.convert('RGB'), image.info.get('duration', 0)))
+        return frames
+
+
+def _one_palette(frames):
+    """The frames on one palette: their own colours when there are 256 or fewer, else 256 picked from all of them."""
+    try:
+        return gif.indexed(frames, 'Session loop')
+    except ValueError:
+        sheet = Image.new('RGB', (frames[0].width, frames[0].height * len(frames)))
+        for n, frame in enumerate(frames):
+            sheet.paste(frame, (0, n * frame.height))
+        palette = sheet.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
+        return [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
+
+
+def _encode(face_frames, sessions, style, now):
+    screens = [(render_session(s, style, n, len(sessions), now), STOPPED_MS if s.state == 'stopped' else SESSION_MS)
+               for n, s in enumerate(sessions, 1)]
+    pairs = face_frames + screens
+    return gif.encode(_one_palette([frame for frame, _ in pairs]), [ms for _, ms in pairs])
+
+
+def session_loop(face, sessions, style, now):
+    """One GIF with the usual face (`face`, the bytes the clock would get) and then a screen per session, in the order
+    given; `face` itself when there are none. When it would be over GIF_LIMIT, sessions leave from the end, the
+    stopped ones last; when none fits, `face` again."""
+    sessions = list(sessions)
+    if not sessions:
+        return face
+    face_frames = _face_frames(face)
+    while sessions:
+        loop = _encode(face_frames, sessions, style, now)
+        if len(loop) <= GIF_LIMIT:
+            return loop
+        drop = next((n for n in range(len(sessions) - 1, -1, -1) if sessions[n].state != 'stopped'), len(sessions) - 1)
+        del sessions[drop]
+    return face

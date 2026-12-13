@@ -2,13 +2,17 @@
 import argparse
 import unittest
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
+from unittest import mock
 
 from PIL import Image
 
 from helpers import temp_dir
 from token_tv import cli
-from token_tv.session_faces import SESSION_STYLES, render_session
+from token_tv.arcade import gif_delays
+from token_tv.display import render_page
+from token_tv.sample import snapshot
+from token_tv.session_faces import GIF_LIMIT, SESSION_STYLES, render_session, session_loop
 from token_tv.sessions import Session, Task
 
 NOW = 1_800_000_000.0
@@ -62,6 +66,39 @@ class RenderSessionTests(unittest.TestCase):
     def test_unknown_style(self):
         with self.assertRaises(ValueError):
             render_session(session('working'), 'grid', 1, 1, NOW)
+
+
+class SessionLoopTests(unittest.TestCase):
+    def test_no_sessions_returns_face_unchanged(self):
+        face = render_page(snapshot(NOW), style='digital')
+        self.assertIs(session_loop(face, [], 'list', NOW), face)
+
+    def test_still_face_plus_sessions_durations(self):
+        out = session_loop(render_page(snapshot(NOW), style='digital'),
+                           [session('stopped', key='a'), session('working', key='b')], 'list', NOW)
+        self.assertEqual(out[:4], b'GIF8')
+        self.assertEqual(gif_delays(out), [6000, 10000, 6000])
+        with Image.open(BytesIO(out)) as image:
+            self.assertEqual(image.size, (240, 240))
+
+    def test_arcade_face_plus_three_sessions_fits(self):
+        face = render_page(snapshot(NOW), style='arcade')
+        out = session_loop(face, [session('stopped', key='a'), session('working', key='b'), session('done', key='c')],
+                           'mascot', NOW)
+        self.assertLessEqual(len(out), GIF_LIMIT)
+        self.assertEqual(sum(gif_delays(out)), sum(gif_delays(face)) + 10000 + 6000 + 6000)
+
+    def test_too_big_drops_working_before_stopped(self):
+        face = render_page(snapshot(NOW), style='digital')
+        one = session_loop(face, [session('stopped', key='a')], 'list', NOW)
+        with mock.patch('token_tv.session_faces.GIF_LIMIT', len(one) + 200):
+            out = session_loop(face, [session('stopped', key='a'), session('working', key='b')], 'list', NOW)
+        self.assertEqual(gif_delays(out), [6000, 10000])
+
+    def test_nothing_fits_returns_face(self):
+        face = render_page(snapshot(NOW), style='digital')
+        with mock.patch('token_tv.session_faces.GIF_LIMIT', 1):
+            self.assertIs(session_loop(face, [session('stopped')], 'list', NOW), face)
 
 
 class DemoTests(unittest.TestCase):
