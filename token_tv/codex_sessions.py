@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from token_tv.sessions import DONE_KEEP, IDLE_STOP, STOPPED_KEEP, Session
+from token_tv.sessions import DONE_KEEP, IDLE_STOP, STOPPED_KEEP, Session, Task
 
 ACTIONS_KEPT = 4
 TEXT_KEPT = 200  # characters of a command or a message kept: the screen shows one cut line of it
@@ -66,6 +66,23 @@ class CodexLog:
     actions: deque = field(default_factory=lambda: deque(maxlen=ACTIONS_KEPT))
     turn_commands: int = 0
     turn_files: int = 0
+    tasks: tuple = ()  # the checklist of Codex's latest message that had one
+
+
+_CHECK = re.compile(r'^\s*[-*]\s+\[([ xX~!-])\]\s+(.+?)\s*$')
+_CHECK_STATUS = {'x': 'completed', 'X': 'completed', '~': 'in_progress'}
+
+
+def checklist(text):
+    """The tasks of a Markdown checklist in a Codex message ('- [x] done', '- [~] in progress', '- [ ] left',
+    '- [!] blocked'), with the first one left in progress when none is marked; () when the message has none."""
+    tasks = [[m.group(2), _CHECK_STATUS.get(m.group(1), 'pending')]
+             for m in (_CHECK.match(line) for line in str(text).splitlines()) if m]
+    if tasks and not any(status == 'in_progress' for _, status in tasks):
+        upcoming = next((t for t in tasks if t[1] == 'pending'), None)
+        if upcoming:
+            upcoming[1] = 'in_progress'
+    return tuple(Task(title, status) for title, status in tasks)
 
 
 def _when(text):
@@ -79,12 +96,17 @@ def _flat(text):
     return ' '.join(str(text).split())[:TEXT_KEPT]
 
 
-def _message(content):
+def _raw_message(content):
     if isinstance(content, str):
-        return _flat(content)
+        return content
     if isinstance(content, list):
-        return _flat(' '.join(str(part.get('text', '')) for part in content if isinstance(part, dict)))
+        return '\n'.join(str(part.get('text', '')) for part in content if isinstance(part, dict))
     return ''
+
+
+def _message(content):
+    """A message's prose in one line, its checklist lines left out (they go to the screen's task list)."""
+    return _flat(' '.join(line for line in _raw_message(content).splitlines() if not _CHECK.match(line)))
 
 
 def _file_name(path):
@@ -191,6 +213,9 @@ def _take(log, entry):
         elif what == 'McpToolCall':
             log.actions.append(('tool', f"{item.get('server', '')}.{item.get('tool', '')}".strip('.')))
         elif what == 'AgentMessage':
+            tasks = checklist(_raw_message(item.get('content')))
+            if tasks:
+                log.tasks = tasks
             text = _message(item.get('content'))
             if text:
                 log.actions.append(('message', text))
@@ -243,6 +268,6 @@ def classify_codex(log, title, now):
         state = 'done' if quiet <= DONE_KEEP else None
     if state is None:
         return None
-    return Session(key=log.path, title=title or log.project, tasks=(), state=state, last_activity=log.last_activity,
+    return Session(key=log.path, title=title or log.project, tasks=tuple(log.tasks), state=state, last_activity=log.last_activity,
                    kind='codex', project=log.project, actions=tuple(log.actions), turn_commands=log.turn_commands,
                    turn_files=log.turn_files, waiting=waiting, error=None if log.turn_open else log.turn_error)

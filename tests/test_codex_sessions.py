@@ -83,6 +83,27 @@ class ReadCodexTests(unittest.TestCase):
                          ('command', 'read market.blade.php', 0))
         self.assertEqual(codex_sessions.describe_command('Get-Content -TotalCount 40 app/a.php'), ('command', 'read a.php', 0))
 
+    def message(self, text, at):
+        return item('AgentMessage', at, content=[{'type': 'Text', 'text': text}])
+
+    def test_checklist_in_a_message_becomes_the_task_list(self):
+        self.write(meta(), event('task_started', 1),
+                   self.message('- [x] Read the code\n- [ ] Fix the importer\n- [ ] Run the tests\n\nStarting now.', 2),
+                   command('npm test', 3), self.message('No checklist in this one, just news.', 4))
+        s = self.session()
+        self.assertEqual([(t.title, t.status) for t in s.tasks],
+                         [('Read the code', 'completed'), ('Fix the importer', 'in_progress'), ('Run the tests', 'pending')])
+
+    def test_marked_progress_and_blocked_items(self):
+        self.write(meta(), event('task_started', 1),
+                   self.message('- [x] A\n- [ ] B\n- [~] C\n- [!] D', 2))
+        self.assertEqual([t.status for t in self.session().tasks], ['completed', 'pending', 'in_progress', 'pending'])
+
+    def test_the_latest_checklist_wins(self):
+        self.write(meta(), event('task_started', 1), self.message('- [ ] A\n- [ ] B', 2),
+                   self.message('* [x] A\n* [X] B', 3))
+        self.assertEqual([t.status for t in self.session().tasks], ['completed', 'completed'])
+
     def test_counts_are_for_this_turn(self):
         self.write(meta(), event('task_started', 1), command('a', 2), event('task_complete', 3),
                    event('task_started', 4), command('b', 5))

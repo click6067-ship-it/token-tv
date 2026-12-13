@@ -1,5 +1,6 @@
 """The session screens and the loop GIF they go in (sample data only)."""
 import argparse
+import dataclasses
 import unittest
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
@@ -127,6 +128,28 @@ class CodexScreenTests(unittest.TestCase):
             self.assertNotEqual(render_session(codex('working'), style, 2, 3, NOW, held=True).tobytes(),
                                 render_session(codex('working'), style, 2, 3, NOW).tobytes())
             render_session(codex('working', actions=()), style, 2, 3, NOW)
+
+
+class CodexChecklistTests(unittest.TestCase):
+    def test_a_codex_checklist_gets_the_checklist_screen_in_codex_colours(self):
+        tasks = tuple(Task(t, st) for t, st in TASKS)
+        listed = Session(key='rollout-x.jsonl', title='Fix the importer', tasks=tasks, state='working',
+                         last_activity=NOW - 60, kind='codex', project='cotesaude', actions=ACTIONS)
+        claude = Session(key='k', title='Fix the importer', tasks=tasks, state='working', last_activity=NOW - 60)
+        for style in SESSION_STYLES:
+            with_list = render_session(listed, style, 2, 3, NOW)
+            without = render_session(dataclasses.replace(listed, tasks=()), style, 2, 3, NOW)
+            self.assertNotEqual(with_list.tobytes(), without.tobytes(), style)
+            self.assertNotEqual(with_list.tobytes(), render_session(claude, style, 2, 3, NOW).tobytes(), style)
+            lavender = sum(1 for p in with_list.getdata() if p[2] > 200 and p[0] < 190 and p[1] < 190)
+            self.assertGreater(lavender, 50, style)  # Codex's colour, not Claude's orange
+
+    def test_commands_never_show(self):
+        a = codex('working', actions=(('command', 'npm test'), ('message', 'Tests pass, moving on to the docs')))
+        b = codex('working', actions=(('command', 'rm -rf build'), ('file', 'wrote x.py'),
+                                      ('message', 'Tests pass, moving on to the docs')))
+        for style in SESSION_STYLES:
+            self.assertEqual(render_session(a, style, 2, 3, NOW).tobytes(), render_session(b, style, 2, 3, NOW).tobytes(), style)
 
 
 class KeyNumberTests(unittest.TestCase):
