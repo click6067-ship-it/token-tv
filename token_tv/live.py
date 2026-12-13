@@ -37,6 +37,8 @@ from token_tv.private_files import open_private, private_dir, write_private
 from token_tv.update import UpdateNotice
 from token_tv.web_assets import HTML, ASSETS, asset
 from token_tv.sources import load_config
+from token_tv.session_faces import SESSION_STYLES, session_loop
+from token_tv.sessions import SessionReader, homes_from_config
 from token_tv.state import ACTIVE_SECONDS, MIN_FETCH_SECONDS, UsageStore
 
 # How long an SD_PRO shows each picture of a GIF (m1): the delay the GIF gives it, but never less than one tick of
@@ -326,6 +328,14 @@ class Wake:
             return why
 
 
+def session_choice(value):
+    """The saved session screens choice, or off in the List style when it is missing or not one TokenTV knows."""
+    if (isinstance(value, dict) and set(value) == {'enabled', 'style'} and isinstance(value['enabled'], bool)
+            and value['style'] in SESSION_STYLES):
+        return dict(value)
+    return {'enabled': False, 'style': 'list'}
+
+
 class DisplayPreferences:
     def __init__(self, config_path, config):
         self.path = Path(config_path)
@@ -336,11 +346,36 @@ class DisplayPreferences:
         self.lock = threading.Lock()
         self.changed = Wake()
         self.trouble = None  # why pictures do not reach the clock now, for the dashboard
+        self.sessions = session_choice(config.get('session_screens'))
+        self.reader = SessionReader(homes_from_config(config))  # read only while the session screens are on
+        self.reading = threading.Lock()
 
     def snapshot(self):
         with self.lock:
             return {'style': self.style, 'applied_style': self.applied_style,
-                    'status': self.status, 'styles': list(STYLES), 'problem': self.trouble}
+                    'status': self.status, 'styles': list(STYLES), 'problem': self.trouble,
+                    'sessions': dict(self.sessions), 'session_styles': list(SESSION_STYLES)}
+
+    def set_sessions(self, enabled, style):
+        """Show the Claude Code sessions at work after the usual face (`enabled`), each in `style`; saved."""
+        if not isinstance(enabled, bool) or style not in SESSION_STYLES:
+            raise ValueError('Unknown session screen choice')
+        with self.lock:
+            choice = {'enabled': enabled, 'style': style}
+            updated = dict(load_config(self.path), session_screens=choice)
+            write_json(self.path, updated)
+            self.config = updated
+            self.sessions = choice
+        self.changed.set()
+
+    def screens(self, now):
+        """The sessions to show after the usual face now (none while the session screens are off), in loop order."""
+        with self.lock:
+            enabled = self.sessions['enabled']
+        if not enabled:
+            return []
+        with self.reading:  # the clock's loop and the dashboard's preview read from one cache
+            return self.reader.read(now)
 
     def set_style(self, style):
         if style not in STYLES:
@@ -619,6 +654,9 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 if pace and pace.get('at') is not None:  # the pace ticks where the clock's picture has them
                     snapshot['pace_at'] = pace['at']
                 body = render_page(snapshot, int(path[7]), style)
+                if preferences is not None and style == display['style']:  # the clock's own face: its whole loop
+                    now = time.time()
+                    body = session_loop(body, preferences.screens(now), display['sessions']['style'], now)
                 content_type = "image/gif" if body[:4] == b"GIF8" else "image/jpeg"
             elif path == '/themes':
                 body = json.dumps(theme_payload()).encode()
@@ -669,6 +707,9 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             if urlparse(self.path).path == '/collection/replay':
                 self.replay_request()
                 return
+            if urlparse(self.path).path == '/display/sessions':
+                self.sessions_request()
+                return
             if urlparse(self.path).path != '/display/style':
                 self.send_error(404)
                 return
@@ -693,6 +734,33 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 preferences.set_style(data['style'])
             except (OSError, ValueError):  # the config could not be written, or read back (edited by hand, say)
                 self.send_error(500, 'Could not save display choice')
+                return
+            self.reply(200, json.dumps(preferences.snapshot()).encode())
+
+        def sessions_request(self):
+            """POST /display/sessions {"enabled": bool, "style": "list" | "mascot"}: the session screens, saved."""
+            if preferences is None:
+                self.send_error(409, 'Display settings unavailable')
+                return
+            origin = self.headers.get('Origin')
+            if origin and not same_origin(origin, self.headers.get('Host')):
+                self.send_error(403, 'Origin mismatch')
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 1024 or self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                    raise ValueError('Invalid JSON request')
+                data = json.loads(self.rfile.read(length))
+                if (not isinstance(data, dict) or set(data) != {'enabled', 'style'} or not isinstance(data['enabled'], bool)
+                        or data['style'] not in SESSION_STYLES):
+                    raise ValueError('Unknown session screen choice')
+            except (ValueError, UnicodeError):
+                self.send_error(400, 'Choose on or off and a supported session style')
+                return
+            try:
+                preferences.set_sessions(data['enabled'], data['style'])
+            except (OSError, ValueError):
+                self.send_error(500, 'Could not save session screens choice')
                 return
             self.reply(200, json.dumps(preferences.snapshot()).encode())
 
@@ -1057,17 +1125,23 @@ def main(argv=None, ready=None):
         readout: not behind SLOW, BOO! or SULKING. A word's minute on the clock starts only once it does."""
         return bool(what and what[0] == 'state' and what[3]) and word_readable(drawn)
 
-    def picture(snapshot, style, egg=None):
-        """(image, its file name, digest, when its pace ticks stand) for `snapshot` on `style`. Time passing alone
-        moves no pace tick on the clock (x4): a picture that differs from the clock's in its ticks alone is the
-        clock's own, its ticks where they stood; any other change draws them as they stand now."""
+    def picture(snapshot, style, egg=None, sessions=()):
+        """(image, its file name, digest, when its pace ticks stand) for `snapshot` on `style`, with a screen for
+        each of `sessions` after it. Time passing alone moves no pace tick on the clock (x4): a picture that differs
+        from the clock's in its ticks alone is the clock's own, its ticks where they stood; any other change draws
+        them as they stand now."""
+        def drawn(at):
+            image = render_page(dict(snapshot, pace_at=at), 0, style, egg=egg)
+            if sessions:
+                image = session_loop(image, sessions, preferences.snapshot()['sessions']['style'], time.time())
+            return image
         if style == 'arcade' and pace['at'] is not None and last_upload:
-            image = render_page(dict(snapshot, pace_at=pace['at']), 0, style, egg=egg)
+            image = drawn(pace['at'])
             name, digest = FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest()
             if (name, digest) == last_upload:
                 return image, name, digest, pace['at']
         at = time.time()
-        image = render_page(dict(snapshot, pace_at=at), 0, style, egg=egg)
+        image = drawn(at)
         return image, FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest(), at
 
     def cycle(refresh=True, egg=None, came=None):
@@ -1108,7 +1182,9 @@ def main(argv=None, ready=None):
                     follows = style == 'arcade' and egg is None  # a one-off takes the whole loop: no moment in it
                     what, since, mark = agents.wanted() if follows else (None, None, None)
                     drawn = moments.overlay(snapshot, what, mark)
-                    image, name, digest, paced = picture(drawn, style, egg)
+                    # The sessions at work go after the usual face; a moment or a one-off keeps its loop to itself.
+                    screens = preferences.screens(time.time()) if egg is None and what is None else ()
+                    image, name, digest, paced = picture(drawn, style, egg, screens)
                     readable = said(drawn, what)
                     if (name, digest) == last_upload:  # identical frames are not rewritten to flash
                         displayed['what'] = what
