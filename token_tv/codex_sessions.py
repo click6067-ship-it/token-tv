@@ -2,8 +2,9 @@
 
 Codex writes every session to <codex home>/sessions/YYYY/MM/DD/rollout-*.jsonl, one JSON object a line, and grows it
 as it works (some reach tens of megabytes). TokenTV only reads those files and the titles in session_index.jsonl, to
-draw a picture for the clock; it reads nothing else in the Codex home (never auth.json or config.toml). Codex keeps no
-checklist, so its screen shows what it is doing: the last few commands, files, tools and messages.
+draw a picture for the clock; it reads nothing else in the Codex home (never auth.json or config.toml). When Codex keeps
+a checklist in its messages (Markdown "- [x]" lines), that is the session's task list; otherwise its screen shows what
+Codex last said and how many files it changed, never its commands.
 """
 import json
 import os
@@ -66,7 +67,8 @@ class CodexLog:
     actions: deque = field(default_factory=lambda: deque(maxlen=ACTIONS_KEPT))
     turn_commands: int = 0
     turn_files: int = 0
-    tasks: tuple = ()  # the checklist of Codex's latest message that had one
+    tasks: tuple = ()  # the checklist of Codex's latest message in this turn that had one
+    turn_paths: set = field(default_factory=set)  # the files changed in this turn, each counted once
 
 
 _CHECK = re.compile(r'^\s*[-*]\s+\[([ xX~!-])\]\s+(.+?)\s*$')
@@ -116,8 +118,10 @@ def _file_name(path):
 # What a command does, read from the command itself: Codex on Windows writes and reads files through PowerShell, and
 # the raw line ("[IO.File]::WriteAllText((Join-Path ...") says nothing at a glance on a 3 cm screen.
 _PATH = r"""['"]?([^\s'";|)]+)"""
-_WRITES = (r"WriteAllText\(\s*\(?\s*(?:Join-Path\s*\(\s*Get-Location\s*\)\s*)?['\"]([^'\"]+)['\"]",
-           r"(?:Set-Content|Add-Content|Out-File)\s+(?:-(?:Literal)?Path\s+|-FilePath\s+)?" + _PATH)
+_WRITE_ALL = r"WriteAllText\(\s*\(?\s*(?:Join-Path\s*\(\s*Get-Location\s*\)\s*)?['\"]([^'\"]+)['\"]"
+_WRITE_CMDLET = r"(?:Set-Content|Add-Content|Out-File)\s+([^;|\n]*)"
+_PATH_OPTIONS = {'-path', '-literalpath', '-filepath'}
+_WRITE_VALUED = {'-encoding', '-value', '-width', '-stream', '-delimiter', '-inputobject'}
 _READS = r"(?:Get-Content|\bcat|\btype|\bhead|\btail)\s+([^;|\n]*)"
 _VALUED = {'-encoding', '-totalcount', '-tail', '-head', '-first', '-last', '-delimiter', '-readcount', '-n'}
 _SEARCH = r"""(?:\brg|\bgrep|Select-String|findstr)\s+(?:-\S+\s+)*('[^']*'|"[^"]*"|\S+)"""
@@ -145,11 +149,38 @@ def _operand(rest):
     return None
 
 
+def _write_target(rest):
+    """The file a Set-Content / Add-Content / Out-File writes: its -Path, else the first word that is no option, no
+    option's value and no variable."""
+    words = rest.split()
+    for n, word in enumerate(words):
+        if word.lower() in _PATH_OPTIONS and n + 1 < len(words):
+            return words[n + 1].strip('\'"')
+    skip = False
+    for word in words:
+        if skip:
+            skip = False
+            continue
+        if word.startswith('-'):
+            skip = word.lower() in _WRITE_VALUED
+            continue
+        if not word.startswith('$'):
+            return word.strip('\'"') or None
+    return None
+
+
+def written_paths(text):
+    """The files a command line writes."""
+    text = str(text or '')
+    found = re.findall(_WRITE_ALL, text) + [_write_target(rest) for rest in re.findall(_WRITE_CMDLET, text)]
+    return [path for path in found if path]
+
+
 def describe_command(text):
     """(kind, short text, files it writes) for a command line: 'wrote a.php', 'read a.php +1', "search 'x'",
     'list app', else its first statement."""
     text = str(text or '')
-    written = [m for pattern in _WRITES for m in re.findall(pattern, text)]
+    written = written_paths(text)
     if written:
         return 'file', 'wrote ' + _names(written), len(dict.fromkeys(written))
     read = [path for rest in re.findall(_READS, text) for path in [_operand(rest)] if path]
@@ -163,6 +194,12 @@ def describe_command(text):
         return 'command', 'list ' + (listed.group(1) or '.'), 0
     first = next((part for part in re.split(r';|&&|\n', text) if part.strip()), text)
     return 'command', _flat(first)[:80], 0
+
+
+def _changed(log, paths):
+    """Note `paths` as changed in this turn, each file once however often it is written."""
+    log.turn_paths.update(str(path).replace('\\', '/').lower() for path in paths)
+    log.turn_files = len(log.turn_paths)
 
 
 def _take(log, entry):
@@ -187,9 +224,10 @@ def _take(log, entry):
             log.asked = log.lines
         return
     event = payload.get('type')
-    if event == 'task_started':
+    if event == 'task_started':  # a new turn: its own counts and its own checklist
         log.turned, log.turn_open, log.turn_error = True, True, None
         log.turn_commands = log.turn_files = 0
+        log.turn_paths, log.tasks = set(), ()
     elif event in ('task_complete', 'turn_aborted'):
         log.turn_open = False
         error = payload.get('error')
@@ -198,20 +236,14 @@ def _take(log, entry):
     elif event == 'item_completed':
         item = payload.get('item') if isinstance(payload.get('item'), dict) else {}
         what = item.get('type')
+        # Commands, file changes and tools are counted, not kept: the screen shows what Codex says, never commands.
         if what == 'CommandExecution':
             command = item.get('command')
-            kind, said, wrote = describe_command(command[-1] if isinstance(command, list) and command else command)
-            log.actions.append((kind, said))
             log.turn_commands += 1
-            log.turn_files += wrote
+            _changed(log, written_paths(command[-1] if isinstance(command, list) and command else command))
         elif what == 'FileChange':
             changes = item.get('changes')
-            paths = list(changes) if isinstance(changes, dict) else []
-            if paths:
-                log.actions.append(('file', _file_name(paths[0]) + (f' +{len(paths) - 1}' if len(paths) > 1 else '')))
-                log.turn_files += len(paths)
-        elif what == 'McpToolCall':
-            log.actions.append(('tool', f"{item.get('server', '')}.{item.get('tool', '')}".strip('.')))
+            _changed(log, list(changes) if isinstance(changes, dict) else [])
         elif what == 'AgentMessage':
             tasks = checklist(_raw_message(item.get('content')))
             if tasks:

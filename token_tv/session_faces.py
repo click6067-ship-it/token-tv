@@ -97,13 +97,16 @@ def _top(cv, session, now):
     if session.state != 'stopped':
         return 0
     cv.draw.rectangle((0, 0, 239, BAND - 1), fill=ALERT)
-    cv.text((120, 5), 'STOPPED ' + elapsed_label(now - session.last_activity), _pixel(10), '#ffffff', anchor='ma')
+    why = 'ERROR' if getattr(session, 'error', None) else 'WAITING' if getattr(session, 'waiting', False) else 'STOPPED'
+    cv.text((120, 5), f'{why} {elapsed_label(now - session.last_activity)}', _pixel(10), '#ffffff', anchor='ma')
     return BAND
 
 
 def _footer(cv, session, position, total, now, held=False, accent=None):
     """How long ago, and the screen's number of the loop's screens (the face is 1, as on the keys), or HOLD."""
-    cv.text((8, FOOT), elapsed_label(now - session.last_activity) + ' ago', _text(22), DIM)
+    asked = session.state == 'working' and getattr(session, 'waiting', False)  # Codex asked, and works on meanwhile
+    cv.text((8, FOOT), 'asked you' if asked else elapsed_label(now - session.last_activity) + ' ago', _text(22),
+            (accent or ACCENT) if asked else DIM)
     cv.text((232, FOOT), 'HOLD' if held else f'{position}/{total}', _text(22), (accent or ACCENT) if held else DIM, anchor='ra')
 
 
@@ -202,7 +205,12 @@ def _render_mascot(session, position, total, now, held=False):
         cv.text((68, y + 45), f'{done}/{count} done', _text(24), accent)
     box_top = y + 68
     current = _current(session)
-    if current is None:
+    said = next((text for kind, text in reversed(session.actions) if kind == 'message'), None)
+    if session.state == 'stopped' and getattr(session, 'error', None):  # why Codex stopped, in place of its task
+        label, text = 'ERROR', session.error
+    elif session.state == 'stopped' and getattr(session, 'waiting', False):
+        label, text = 'WAITING FOR YOU', said or 'Codex asked you something'
+    elif current is None:
         label, text = 'DONE', f'All {count} tasks done'
     else:
         label = 'DOING' if session.tasks[current].status == 'in_progress' else 'NEXT'

@@ -126,12 +126,15 @@ without them. Sessions in the cloud are not on this computer and do not show. Te
 not have shows as `?`. Agent moments of their own (a wait, a bow, a pet) and one-off scenes keep their loop to
 themselves.
 
-**Codex sessions** share the loop. Codex keeps no checklist, so its screen shows what it is doing: the thread's
-name and project, the action now (a command, a file, a tool, the start of a message) with the few before it, and this
-turn's commands and files. A finished turn says `DONE` for ten minutes; `STOPPED` is for a turn that ended on a
-question you have not answered or on an error (a usage limit, say), or an open turn quiet for ten minutes. TokenTV reads
+**Codex sessions** share the loop. When Codex keeps a checklist in its messages (Markdown `- [x]` done, `- [~]` in
+progress, `- [ ]` left, `- [!]` blocked), that is its task list, on the same List and Mascot screens in Codex's colours;
+an instruction like *"Keep a checklist in this format and repeat it, updated, at the top of each progress message"* in
+`~/.codex/AGENTS.md` makes it do so. Without one, the screen shows what Codex last said and how many files it changed
+this turn, never its commands. A finished turn says `DONE` for ten minutes; the red band says `WAITING` for a turn that
+ended on a question you have not answered, `ERROR` for one that ended on an error (a usage limit, say), and `STOPPED` for
+an open turn quiet for ten minutes; a question while Codex works on reads `asked you`. TokenTV reads
 `<codex home>/sessions/**/rollout-*.jsonl` and the titles in `session_index.jsonl` (`$CODEX_HOME`, else `~/.codex`, and
-each Codex account's home), never a command's output and nothing else there; Codex's own helper sessions and those
+each Codex account's home), never a command or its output and nothing else there; Codex's own helper sessions and those
 Claude Code starts are left out.
 
 **Hold one screen with a key.** Each screen's corner shows its number: the face is 1, the sessions 2, 3 and so on.

@@ -144,6 +144,19 @@ class CodexChecklistTests(unittest.TestCase):
             lavender = sum(1 for p in with_list.getdata() if p[2] > 200 and p[0] < 190 and p[1] < 190)
             self.assertGreater(lavender, 50, style)  # Codex's colour, not Claude's orange
 
+    def test_a_checklist_screen_still_says_why_codex_stopped(self):  # I3
+        tasks = tuple(Task(t, st) for t, st in TASKS)
+        base = Session(key='rollout-x.jsonl', title='Fix the importer', tasks=tasks, state='stopped', last_activity=NOW - 60,
+                       kind='codex', project='cotesaude', actions=(('message', 'Upgrade anyway?'),))
+        for style in SESSION_STYLES:
+            drawn = {name: render_session(s, style, 2, 3, NOW).tobytes() for name, s in (
+                ('quiet', base), ('waiting', dataclasses.replace(base, waiting=True)),
+                ('error', dataclasses.replace(base, error='usage limit reached')))}
+            self.assertEqual(len(set(drawn.values())), 3, style)
+            working = dataclasses.replace(base, state='working')
+            self.assertNotEqual(render_session(working, style, 2, 3, NOW).tobytes(),
+                                render_session(dataclasses.replace(working, waiting=True), style, 2, 3, NOW).tobytes(), style)
+
     def test_commands_never_show(self):
         a = codex('working', actions=(('command', 'npm test'), ('message', 'Tests pass, moving on to the docs')))
         b = codex('working', actions=(('command', 'rm -rf build'), ('file', 'wrote x.py'),

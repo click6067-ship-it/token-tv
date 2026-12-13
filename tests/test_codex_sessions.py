@@ -65,8 +65,14 @@ class ReadCodexTests(unittest.TestCase):
                    item('FileChange', 4, changes={'C:/work/proj/a.py': {}, 'C:/work/proj/b.py': {}}, status='completed'))
         s = self.session()
         self.assertEqual((s.kind, s.state, s.project, s.turn_commands, s.turn_files), ('codex', 'working', 'proj', 2, 2))
-        self.assertEqual(s.actions, (('command', 'npm test'), ('command', 'git status'), ('file', 'a.py +1')))
+        self.assertEqual(s.actions, ())  # commands and files are counted, never shown
         self.assertEqual(s.last_activity, T0 + 4)
+
+    def test_the_latest_message_outlives_many_commands(self):
+        self.write(meta(), event('task_started', 1), self.message('Profiling the import first.', 2),
+                   *[command(f'step {n}', 3 + n) for n in range(6)],
+                   item('McpToolCall', 10, server='github', tool='search'))
+        self.assertEqual(self.session().actions[-1], ('message', 'Profiling the import first.'))
 
     def test_powershell_commands_read_as_what_they_do(self):
         self.write(meta(), event('task_started', 1),
@@ -76,9 +82,9 @@ class ReadCodexTests(unittest.TestCase):
                    command('php artisan test --filter=Dashboard; Write-Output done', 5),
                    command("Set-Content -Path 'routes/web.php' -Value $x; Get-ChildItem app", 6))
         s = self.session()
-        self.assertEqual(s.actions, (('command', 'read RewardRedemption.php +1'), ('command', "search 'BrokerActivity'"),
-                                     ('command', 'php artisan test --filter=Dashboard'), ('file', 'wrote web.php')))
         self.assertEqual((s.turn_commands, s.turn_files), (5, 2))  # the two writes count as files
+        self.assertEqual(codex_sessions.describe_command("Set-Content -Encoding UTF8 -Path a.txt -Value $x"),
+                         ('file', 'wrote a.txt', 1))
         self.assertEqual(codex_sessions.describe_command("Get-Content -Raw -Encoding UTF8 'resources/views/market.blade.php'"),
                          ('command', 'read market.blade.php', 0))
         self.assertEqual(codex_sessions.describe_command('Get-Content -TotalCount 40 app/a.php'), ('command', 'read a.php', 0))
@@ -112,8 +118,19 @@ class ReadCodexTests(unittest.TestCase):
     def test_tool_and_message_actions(self):
         self.write(meta(), event('task_started', 1), item('McpToolCall', 2, server='github', tool='search', status='ok'),
                    item('AgentMessage', 3, content=[{'type': 'text', 'text': 'All checks passed, opening the PR now'}]))
-        self.assertEqual(self.session().actions, (('tool', 'github.search'),
-                                                  ('message', 'All checks passed, opening the PR now')))
+        self.assertEqual(self.session().actions, (('message', 'All checks passed, opening the PR now'),))
+
+    def test_files_changed_counts_each_file_once(self):
+        self.write(meta(), event('task_started', 1),
+                   item('FileChange', 2, changes={'C:/work/proj/a.py': {}}), item('FileChange', 3, changes={'C:\\work\\proj\\a.py': {}}),
+                   command("Set-Content -Path 'C:/work/proj/a.py' -Value $x", 4), item('FileChange', 5, changes={'C:/work/proj/b.py': {}}))
+        self.assertEqual(self.session().turn_files, 2)
+
+    def test_a_new_turn_drops_the_old_checklist(self):  # I2
+        self.write(meta(), event('task_started', 1), self.message('- [x] A\n- [x] B', 2), event('task_complete', 3),
+                   event('task_started', 4), self.message('Something else now.', 5))
+        s = self.session()
+        self.assertEqual((s.tasks, s.actions[-1]), ((), ('message', 'Something else now.')))
 
     def test_done_after_turn_closes(self):
         self.write(meta(), event('task_started', 1), command('x', 2), event('task_complete', 3))
