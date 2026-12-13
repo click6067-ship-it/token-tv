@@ -278,6 +278,40 @@ def demo(args):
 PORTS = range(8787, 8797)  # the dashboard's port: the first one free, when another program has 8787
 
 
+def show(args):
+    """Hold screen `args.screen` on the clock through the TokenTV running for this config (for hotkeys: one line, and
+    exit code 1 when it did not happen)."""
+    from urllib.error import HTTPError
+    from urllib.request import ProxyHandler, Request, build_opener
+    missing = 'TokenTV is not running on this computer'
+    try:
+        url = (Path(args.config).expanduser().parent / 'state' / 'live.url').read_text(encoding='utf-8').strip()
+    except OSError:
+        print(missing)
+        return 1
+    request = Request(url.rstrip('/') + '/display/show', data=json.dumps({'screen': args.screen}).encode(),
+                      headers={'Content-Type': 'application/json'})
+    try:
+        with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
+            held = json.loads(response.read(65536))['held']
+    except HTTPError as refusal:
+        try:
+            print(json.loads(refusal.read(65536))['error'])
+        except (OSError, ValueError, KeyError, TypeError):
+            print(f'TokenTV refused: {refusal.code}')
+        return 1
+    except (OSError, ValueError, KeyError, TypeError, HTTPException):
+        print(missing)
+        return 1
+    if held is None:
+        print('Back to the loop')
+    elif held['screen'] == 1:
+        print('Holding the face')
+    else:
+        print(f"Holding screen {held['screen']}: {held.get('title') or 'a session'}")
+    return 0
+
+
 def running(port):
     """Whether a TokenTV dashboard already answers on this port of this computer (in the background, say)."""
     from urllib.request import ProxyHandler, build_opener
@@ -796,6 +830,8 @@ def main(argv=None):
     commands.add_parser('run', parents=[config], help='start the dashboard and drive the clock',
                         add_help=False)
     commands.add_parser('notify', help="for Codex's notify setting: tell TokenTV a turn ended (docs/claude-code-mod.md)")
+    w = commands.add_parser('show', parents=[config], help='hold one screen on the clock: 1 the face, 2 and up a session, 0 the loop again')
+    w.add_argument('screen', type=int, choices=range(10), metavar='0-9')
 
     args, extra = parser.parse_known_args(argv)
     global CONFIG
@@ -816,7 +852,7 @@ def main(argv=None):
         parser.print_help()
         return 0
     return {'setup': setup, 'doctor': doctor, 'demo': demo, 'start': start, 'add': add,
-            'autostart': autostart_command, 'update': update}[args.command](args)
+            'autostart': autostart_command, 'update': update, 'show': show}[args.command](args)
 
 
 def entry():

@@ -247,5 +247,43 @@ class ClockHoldTests(unittest.TestCase):
         self.assertNotIn(6000, gif_delays(rig.showing()[0]))
 
 
+class ShowCommandTests(unittest.TestCase):
+    serve = ShowEndpointTests.serve
+    def setUp(self):
+        ShowEndpointTests.setUp(self)
+        self.config = self.dir / 'tt' / 'config.json'
+        (self.dir / 'tt' / 'state').mkdir(parents=True)
+        self.config.write_text('{}', encoding='utf-8')
+
+    def run_show(self, screen):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from token_tv import cli
+        said = StringIO()
+        with redirect_stdout(said):
+            code = cli.main(['show', str(screen), '--config', str(self.config)])
+        return code, said.getvalue().strip()
+
+    def test_show_without_tokentv_says_so(self):
+        code, out = self.run_show(2)
+        self.assertEqual((code, out), (1, 'TokenTV is not running on this computer'))
+        import socket
+        with socket.socket() as probe:  # a port nothing listens on: a live.url left from a TokenTV that stopped
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        (self.dir / 'tt' / 'state' / 'live.url').write_text(f'http://127.0.0.1:{port}', encoding='utf-8')
+        began = time.monotonic()
+        code, out = self.run_show(2)
+        self.assertEqual((code, out), (1, 'TokenTV is not running on this computer'))
+        self.assertLess(time.monotonic() - began, 4)
+
+    def test_show_talks_to_the_running_tokentv(self):
+        (self.dir / 'tt' / 'state' / 'live.url').write_text(self.root, encoding='utf-8')
+        self.assertEqual(self.run_show(2), (0, 'Holding screen 2: Alpha'))
+        self.assertEqual(self.run_show(1), (0, 'Holding the face'))
+        self.assertEqual(self.run_show(5), (1, 'No screen 5: the loop has the face and 2 sessions'))
+        self.assertEqual(self.run_show(0), (0, 'Back to the loop'))
+
+
 if __name__ == '__main__':
     unittest.main()
