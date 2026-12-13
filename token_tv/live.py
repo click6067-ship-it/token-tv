@@ -339,6 +339,16 @@ def with_sessions(image, sessions, style, now):
         return image
 
 
+def from_this_computer(client_address):
+    """Whether a request came from this computer: a loopback address over TCP, or the state folder's socket."""
+    if not isinstance(client_address, tuple):
+        return True
+    try:
+        return ipaddress.ip_address(str(client_address[0]).split('%')[0]).is_loopback
+    except ValueError:
+        return False
+
+
 class NoScreen(ValueError):
     """A key for a screen the loop does not have now: the words say why, for the command and the dashboard."""
 
@@ -706,6 +716,7 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             path = url.path
             snapshot = store.snapshot()
             display = preferences.snapshot() if preferences else {'style': 'pixel', 'status': 'preview_only', 'styles': list(STYLES)}
+            display['held'] = preferences.held_payload(local_only) if preferences else None
             snapshot['display'] = display
             content_type = "application/json; charset=utf-8"
             if path == "/":
@@ -788,6 +799,9 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             if urlparse(self.path).path == '/display/sessions':
                 self.sessions_request()
                 return
+            if urlparse(self.path).path == '/display/show':
+                self.show_request()
+                return
             if urlparse(self.path).path != '/display/style':
                 self.send_error(404)
                 return
@@ -814,6 +828,37 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 self.send_error(500, 'Could not save display choice')
                 return
             self.reply(200, json.dumps(preferences.snapshot()).encode())
+
+        def show_request(self):
+            """POST /display/show {"screen": 0-9}: hold that screen on the clock now (0 lets go). From this computer
+            only, even when the dashboard is open to the network: a key on its keyboard is what sends it."""
+            if preferences is None:
+                self.send_error(409, 'Display settings unavailable')
+                return
+            if not from_this_computer(self.client_address):
+                self.send_error(403, 'Screens are chosen only from this computer')
+                return
+            origin = self.headers.get('Origin')
+            if origin and not same_origin(origin, self.headers.get('Host')):
+                self.send_error(403, 'Origin mismatch')
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 1024 or self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                    raise ValueError('Invalid JSON request')
+                data = json.loads(self.rfile.read(length))
+                screen = data.get('screen') if isinstance(data, dict) and set(data) == {'screen'} else None
+                if isinstance(screen, bool) or not isinstance(screen, int) or not 0 <= screen <= MAX_SCREEN:
+                    raise ValueError('Screens are 0 to 9')
+            except (ValueError, UnicodeError):
+                self.send_error(400, 'Send {"screen": 0 to 9}')
+                return
+            try:
+                preferences.hold_screen(screen, time.time())
+            except NoScreen as refusal:
+                self.reply(409, json.dumps({'error': str(refusal)}).encode())
+                return
+            self.reply(200, json.dumps({'held': preferences.held_payload(local_only)}).encode())
 
         def sessions_request(self):
             """POST /display/sessions {"enabled": bool, "style": "list" | "mascot"}: the session screens, saved."""

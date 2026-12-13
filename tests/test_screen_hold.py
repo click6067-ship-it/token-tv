@@ -1,12 +1,19 @@
 """Holding one screen on the clock (the face or a session) from a key, and letting go with 0 (synthetic data only)."""
 import json
+import threading
 import time
 import unittest
 from datetime import datetime, timezone
+from http.server import ThreadingHTTPServer
+from unittest import mock
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from helpers import temp_dir
 from test_session_screens import ACCOUNT, own_claude_home
-from token_tv.live import DisplayPreferences, NoScreen
+from token_tv import live
+from token_tv.live import DisplayPreferences, NoScreen, from_this_computer, handler
+from token_tv.state import UsageStore
 
 
 def write_session(home, name, title, at, ended=False):
@@ -87,6 +94,64 @@ class HoldStateTests(unittest.TestCase):
         self.prefs.hold_screen(2, self.now)
         self.prefs.hold_screen(0, self.now)
         self.assertEqual(len(calls), 2)
+
+
+class ShowEndpointTests(unittest.TestCase):
+    def setUp(self):
+        HoldStateTests.setUp(self)
+        row = dict(ACCOUNT, status='ok', windows=[{'label': 'WEEK', 'used_percent': 40, 'resets_at': None}], fetched_at=100)
+        self.store = UsageStore([ACCOUNT], fetch=mock.Mock(return_value=row))
+        self.store.refresh()
+        self.root = self.serve()
+
+    def serve(self, **options):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler(self.store, self.prefs, **options))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f'http://127.0.0.1:{server.server_port}'
+
+    def show(self, body, root=None):
+        return urlopen(Request((root or self.root) + '/display/show', data=body, headers={'Content-Type': 'application/json'}))
+
+    def test_show_and_release(self):
+        with self.show(b'{"screen": 2}') as response:
+            self.assertEqual(json.load(response)['held'], {'screen': 2, 'title': 'Alpha'})
+        with urlopen(self.root + '/display') as response:
+            self.assertEqual(json.load(response)['held'], {'screen': 2, 'title': 'Alpha'})
+        with self.show(b'{"screen": 0}') as response:
+            self.assertIsNone(json.load(response)['held'])
+
+    def test_no_such_screen_is_409_and_changes_nothing(self):
+        with self.assertRaises(HTTPError) as caught:
+            self.show(b'{"screen": 5}')
+        self.assertEqual(caught.exception.code, 409)
+        self.assertIn(b'No screen 5', caught.exception.read())
+        self.assertIsNone(self.prefs.held_payload(True))
+
+    def test_bad_bodies_are_400(self):
+        for body in (b'{"screen": "2"}', b'{"screen": 2.5}', b'{"screen": true}', b'{"screen": 2, "x": 1}',
+                     b'{"screen": 10}', b'[]', b'nope'):
+            with self.assertRaises(HTTPError) as caught:
+                self.show(body)
+            self.assertEqual(caught.exception.code, 400, body)
+
+    def test_from_another_computer_is_403(self):
+        self.assertTrue(from_this_computer(('127.0.0.1', 5000)))
+        self.assertTrue(from_this_computer(('::1', 5000, 0, 0)))
+        self.assertFalse(from_this_computer(('192.168.1.50', 5000)))
+        self.assertFalse(from_this_computer(('not an address', 5000)))
+        with mock.patch.object(live, 'from_this_computer', return_value=False):
+            with self.assertRaises(HTTPError) as caught:
+                self.show(b'{"screen": 2}')
+        self.assertEqual(caught.exception.code, 403)
+        self.assertIsNone(self.prefs.held_payload(True))
+
+    def test_network_dashboard_shows_no_title(self):
+        self.prefs.hold_screen(2, self.now)
+        root = self.serve(local_only=False, names=['clockbox'])
+        with urlopen(root + '/display') as response:
+            self.assertEqual(json.load(response)['held'], {'screen': 2})
 
 
 if __name__ == '__main__':
