@@ -68,6 +68,21 @@ class ReadCodexTests(unittest.TestCase):
         self.assertEqual(s.actions, (('command', 'npm test'), ('command', 'git status'), ('file', 'a.py +1')))
         self.assertEqual(s.last_activity, T0 + 4)
 
+    def test_powershell_commands_read_as_what_they_do(self):
+        self.write(meta(), event('task_started', 1),
+                   command("[IO.File]::WriteAllText((Join-Path (Get-Location) 'app/Services/BrokerActivityService.php'), @'\n<?php\nnamespace App;\n'@)", 2),
+                   command('Get-Content app/Models/RewardRedemption.php -TotalCount 46; Get-Content app/Http/Controllers/Admin/DashboardController.php', 3),
+                   command("rg -n 'BrokerActivity' app", 4),
+                   command('php artisan test --filter=Dashboard; Write-Output done', 5),
+                   command("Set-Content -Path 'routes/web.php' -Value $x; Get-ChildItem app", 6))
+        s = self.session()
+        self.assertEqual(s.actions, (('command', 'read RewardRedemption.php +1'), ('command', "search 'BrokerActivity'"),
+                                     ('command', 'php artisan test --filter=Dashboard'), ('file', 'wrote web.php')))
+        self.assertEqual((s.turn_commands, s.turn_files), (5, 2))  # the two writes count as files
+        self.assertEqual(codex_sessions.describe_command("Get-Content -Raw -Encoding UTF8 'resources/views/market.blade.php'"),
+                         ('command', 'read market.blade.php', 0))
+        self.assertEqual(codex_sessions.describe_command('Get-Content -TotalCount 40 app/a.php'), ('command', 'read a.php', 0))
+
     def test_counts_are_for_this_turn(self):
         self.write(meta(), event('task_started', 1), command('a', 2), event('task_complete', 3),
                    event('task_started', 4), command('b', 5))

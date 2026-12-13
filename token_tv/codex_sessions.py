@@ -91,6 +91,58 @@ def _file_name(path):
     return re.split(r'[\\/]', str(path).rstrip('\\/'))[-1]
 
 
+# What a command does, read from the command itself: Codex on Windows writes and reads files through PowerShell, and
+# the raw line ("[IO.File]::WriteAllText((Join-Path ...") says nothing at a glance on a 3 cm screen.
+_PATH = r"""['"]?([^\s'";|)]+)"""
+_WRITES = (r"WriteAllText\(\s*\(?\s*(?:Join-Path\s*\(\s*Get-Location\s*\)\s*)?['\"]([^'\"]+)['\"]",
+           r"(?:Set-Content|Add-Content|Out-File)\s+(?:-(?:Literal)?Path\s+|-FilePath\s+)?" + _PATH)
+_READS = r"(?:Get-Content|\bcat|\btype|\bhead|\btail)\s+([^;|\n]*)"
+_VALUED = {'-encoding', '-totalcount', '-tail', '-head', '-first', '-last', '-delimiter', '-readcount', '-n'}
+_SEARCH = r"""(?:\brg|\bgrep|Select-String|findstr)\s+(?:-\S+\s+)*('[^']*'|"[^"]*"|\S+)"""
+_LIST = r"(?:Get-ChildItem|\bls|\bdir)\b\s*([^\s;|]*)"
+
+
+def _names(paths):
+    names = [_file_name(p) for p in dict.fromkeys(paths)]
+    return names[0] + (f' +{len(names) - 1}' if len(names) > 1 else '')
+
+
+def _operand(rest):
+    """The file a reading command names in `rest`: the first word that is no option, no option's value, no number."""
+    words, skip = rest.split(), False
+    for word in words:
+        if skip:
+            skip = False
+            continue
+        if word.startswith('-'):
+            skip = word.lower() in _VALUED
+            continue
+        word = word.strip('\'"')
+        if word and not word.isdigit():
+            return word
+    return None
+
+
+def describe_command(text):
+    """(kind, short text, files it writes) for a command line: 'wrote a.php', 'read a.php +1', "search 'x'",
+    'list app', else its first statement."""
+    text = str(text or '')
+    written = [m for pattern in _WRITES for m in re.findall(pattern, text)]
+    if written:
+        return 'file', 'wrote ' + _names(written), len(dict.fromkeys(written))
+    read = [path for rest in re.findall(_READS, text) for path in [_operand(rest)] if path]
+    if read:
+        return 'command', 'read ' + _names(read), 0
+    found = re.search(_SEARCH, text)
+    if found:
+        return 'command', 'search ' + found.group(1), 0
+    listed = re.search(_LIST, text)
+    if listed:
+        return 'command', 'list ' + (listed.group(1) or '.'), 0
+    first = next((part for part in re.split(r';|&&|\n', text) if part.strip()), text)
+    return 'command', _flat(first)[:80], 0
+
+
 def _take(log, entry):
     """Fold one history line into `log`."""
     log.lines += 1
@@ -126,9 +178,10 @@ def _take(log, entry):
         what = item.get('type')
         if what == 'CommandExecution':
             command = item.get('command')
-            text = command[-1] if isinstance(command, list) and command else command
-            log.actions.append(('command', _flat(text or '')))
+            kind, said, wrote = describe_command(command[-1] if isinstance(command, list) and command else command)
+            log.actions.append((kind, said))
             log.turn_commands += 1
+            log.turn_files += wrote
         elif what == 'FileChange':
             changes = item.get('changes')
             paths = list(changes) if isinstance(changes, dict) else []
