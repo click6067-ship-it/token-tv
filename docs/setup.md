@@ -116,7 +116,7 @@ with `token-tv demo` (`demo-sessions-*.png`, sample data).
 A session gets a screen while it has a task list with tasks left and did something in the last ten minutes. One with
 tasks left whose turn ended, or that has said nothing for ten minutes (waiting at a permission prompt, say, or a long
 build), counts as stopped: a red `STOPPED` band with how long ago, first in the loop and ten seconds on screen
-instead of six, for up to two hours. A finished one says `DONE` for ten minutes. Three sessions at most; the face
+instead of six, for up to fifteen minutes after it last did something. A finished one says `DONE` for ten minutes. Three sessions at most; the face
 alone when there are none. Times move in ten-minute steps, so time passing alone sends the clock nothing.
 
 TokenTV reads the task lists from each session's own history, `<home>/projects/*/*.jsonl` in the default Claude home
