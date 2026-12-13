@@ -232,7 +232,13 @@ class ReaderTests(unittest.TestCase):
 
     def test_reader_skips_a_file_it_cannot_stat(self):
         self.working(self.projects, 's.jsonl')
-        with mock.patch('pathlib.Path.stat', side_effect=OSError('path too long')):
+        real = Path.stat
+
+        def stat(path, *args, **kwargs):  # only the history files: glob may stat folders on its own (Python 3.12)
+            if path.suffix == '.jsonl':
+                raise OSError('path too long')
+            return real(path, *args, **kwargs)
+        with mock.patch.object(Path, 'stat', stat):
             self.assertEqual(SessionReader([self.home]).read(time.time()), [])
 
 
