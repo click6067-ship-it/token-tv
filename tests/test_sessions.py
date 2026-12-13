@@ -158,7 +158,8 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(classify(log(PENDING, False, now - 60), now).state, 'working')
         self.assertEqual(classify(log(PENDING, True, now - 60), now).state, 'stopped')
         self.assertEqual(classify(log(PENDING, False, now - 601), now).state, 'stopped')
-        self.assertIsNone(classify(log(PENDING, True, now - 7201), now))
+        self.assertEqual(classify(log(PENDING, True, now - 899), now).state, 'stopped')
+        self.assertIsNone(classify(log(PENDING, True, now - 901), now))  # quiet 15 minutes: off the clock
         self.assertEqual(classify(log(ALL_DONE, True, now - 599), now).state, 'done')
         self.assertIsNone(classify(log(ALL_DONE, True, now - 601), now))
         self.assertIsNone(classify(log((), True, now - 60), now))
