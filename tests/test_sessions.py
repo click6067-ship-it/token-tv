@@ -152,6 +152,13 @@ def session(key, state, at):
     return Session(key=key, title=key, tasks=(Task('x', 'pending'),), state=state, last_activity=at)
 
 
+class SessionFieldsTests(unittest.TestCase):
+    def test_a_claude_session_keeps_its_shape(self):
+        s = Session(key='k', title='t', tasks=(), state='working', last_activity=1.0)
+        self.assertEqual((s.kind, s.project, s.actions, s.turn_commands, s.turn_files, s.waiting, s.error),
+                         ('claude', '', (), 0, 0, False, None))
+
+
 class ClassifyTests(unittest.TestCase):
     def test_states(self):
         now = 10_000

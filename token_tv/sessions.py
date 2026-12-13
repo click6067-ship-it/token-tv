@@ -166,6 +166,13 @@ class Session:
     tasks: tuple[Task, ...]
     state: str  # 'working', 'stopped' or 'done'
     last_activity: float
+    kind: str = 'claude'  # 'claude' or 'codex'
+    project: str = ''
+    actions: tuple[tuple[str, str], ...] = ()  # Codex: the last few, oldest first: ('command'|'file'|'tool'|'message', text)
+    turn_commands: int = 0
+    turn_files: int = 0
+    waiting: bool = False  # Codex asked something that has no answer yet
+    error: str | None = None  # Codex: the turn ended in this error
 
 
 def classify(log, now):
