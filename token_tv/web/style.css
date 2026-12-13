@@ -196,6 +196,7 @@ h1{margin:0;font:600 48px/1.04 var(--font-display);letter-spacing:-.03em;color:v
 .lcd img{display:block;width:100%;height:auto;aspect-ratio:1;image-rendering:pixelated}
 .clock-panel label,.get-services legend{display:block;margin-bottom:8px;font:700 10px/1 var(--font-label);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3)}
 .clock-panel select{width:100%;margin-bottom:10px}
+.clock-panel .session-toggle{display:flex;gap:8px;align-items:center;margin:14px 0 8px;font:600 13px/1.2 var(--font-body);letter-spacing:0;text-transform:none;color:var(--ink)}
 .primary{width:100%;margin-bottom:12px}
 [data-theme] .control.primary{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:800;text-shadow:none}
 .primary:hover:not(:disabled){filter:brightness(1.08)}
