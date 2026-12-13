@@ -1,0 +1,204 @@
+"""The session screens: one 240x240 picture per Claude Code session at work, in the List or the Mascot style.
+
+A screen says, from across a desk, whether a session is moving, done or stuck: its name, how many of its tasks are
+done, what it is doing and what is left. A stopped one (tasks left, nothing happening) gets a red band. Durations
+move in ten-minute steps (sessions.elapsed_label), so time passing alone changes no picture sooner.
+"""
+from PIL import Image, ImageDraw
+
+from token_tv.display import BRAND
+from token_tv.sessions import elapsed_label
+from token_tv.themes import Canvas, bot_sprite, face, place_bot
+
+SESSION_STYLES = ('list', 'mascot')
+
+BACKGROUND = '#07080c'
+INK = '#e8e6e3'
+DIM = '#7d8590'
+ACCENT = BRAND['claude'][0]
+CURRENT = '#ffb38f'
+ALERT = '#e5484d'
+TRACK = '#262a31'
+BAND = 16  # height of the STOPPED band
+FOOT = 222  # baseline row of the footer
+
+
+def _text(size):
+    return face('vt323.woff2', size)
+
+
+def _pixel(size):
+    return face('press-start-2p.ttf', size)
+
+
+def _fit(draw, text, font, width):
+    """`text` cut with '..' to fit `width` px."""
+    text = ' '.join(str(text).split())
+    if draw.textlength(text, font=font) <= width:
+        return text
+    while text and draw.textlength(text.rstrip() + '..', font=font) > width:
+        text = text[:-1]
+    return text.rstrip() + '..'
+
+
+def _wrap(draw, text, font, width, lines):
+    """`text` over at most `lines` lines of `width` px, the last one cut with '..'."""
+    words, out = ' '.join(str(text).split()).split(' '), []
+    while words and len(out) < lines - 1:
+        line = words.pop(0)
+        while words and draw.textlength(line + ' ' + words[0], font=font) <= width:
+            line += ' ' + words.pop(0)
+        if draw.textlength(line, font=font) > width:  # one word wider than the line
+            words.insert(0, line)
+            break
+        out.append(line)
+    if words:
+        out.append(_fit(draw, ' '.join(words), font, width))
+    return out
+
+
+def _counts(session):
+    done = sum(t.status == 'completed' for t in session.tasks)
+    return done, len(session.tasks)
+
+
+def _current(session):
+    """Index of the task in progress, else of the first one left, else None (all done)."""
+    for status in ('in_progress', 'pending'):
+        for n, task in enumerate(session.tasks):
+            if task.status == status:
+                return n
+    return None
+
+
+def _top(cv, session, now):
+    """The red STOPPED band for a stopped session; the y where the rest of the screen starts."""
+    if session.state != 'stopped':
+        return 0
+    cv.draw.rectangle((0, 0, 239, BAND - 1), fill=ALERT)
+    cv.text((120, 4), 'STOPPED ' + elapsed_label(now - session.last_activity), _pixel(8), '#ffffff', anchor='ma')
+    return BAND
+
+
+def _footer(cv, session, position, total, now):
+    cv.text((8, FOOT), elapsed_label(now - session.last_activity) + ' ago', _text(16), DIM)
+    cv.text((232, FOOT), f'{position}/{total}', _text(16), DIM, anchor='ra')
+
+
+def _cells(cv, box, done, total):
+    """Ten cells, filled for the share of tasks done."""
+    x0, y0, x1, y1 = box
+    filled = round(10 * done / total) if total else 0
+    width = (x1 - x0 - 9 * 2) / 10
+    for n in range(10):
+        left = round(x0 + n * (width + 2))
+        cv.draw.rectangle((left, y0, round(left + width) - 1, y1), fill=ACCENT if n < filled else TRACK)
+
+
+def _icon(draw, x, y, status):
+    """A 9x9 status mark at (x, y): a tick when done, a play mark in progress, an empty box when left."""
+    if status == 'completed':
+        draw.line((x, y + 5, x + 3, y + 8, x + 9, y + 1), fill=DIM, width=2)
+    elif status == 'in_progress':
+        draw.polygon(((x, y), (x + 8, y + 4), (x, y + 9)), fill=ACCENT)
+    else:
+        draw.rectangle((x, y, x + 8, y + 8), outline=INK, width=1)
+
+
+def _window(count, current, rows):
+    """(start, end, hidden after) of the tasks shown in `rows` rows: the two done before the current one, the
+    current one and those after it; a row goes to '+N' when some after do not fit."""
+    if count <= rows:
+        return 0, count, 0
+    current = count - 1 if current is None else current
+    start = max(0, current - 2)
+    end = min(count, start + rows)
+    start = max(0, end - rows)
+    if end < count:
+        end -= 1
+    return start, end, count - end
+
+
+def _render_list(session, position, total, now):
+    cv = Canvas(BACKGROUND)
+    y = _top(cv, session, now)
+    done, count = _counts(session)
+    cv.draw.rectangle((0, y, 239, y + 25), fill='#1f1512')
+    cv.draw.line((0, y + 25, 239, y + 25), fill='#5c3a2e')
+    corner = 'DONE' if session.state == 'done' else f'{done}/{count}'
+    corner_w = cv.draw.textlength(corner, font=_pixel(10))
+    cv.text((232, y + 8), corner, _pixel(10), ACCENT, anchor='ra')
+    cv.text((8, y + 3), _fit(cv.draw, session.title, _text(20), 224 - corner_w - 8), _text(20), INK)
+    _cells(cv, (8, y + 31, 231, y + 36), done, count)
+    top, pitch = y + 42, 22
+    rows = max(1, (FOOT - 2 - top) // pitch)
+    start, end, hidden = _window(count, _current(session), rows)
+    for row, task in enumerate(session.tasks[start:end]):
+        line = top + row * pitch
+        _icon(cv.draw, 9, line + 6, task.status)
+        colour = DIM if task.status == 'completed' else CURRENT if task.status == 'in_progress' else INK
+        cv.text((24, line), _fit(cv.draw, task.title, _text(19), 208), _text(19), colour)
+    if hidden:
+        cv.text((24, top + (end - start) * pitch), f'+{hidden} more', _text(19), DIM)
+    _footer(cv, session, position, total, now)
+    return cv.finish()
+
+
+def _dots(draw, x, y, tasks, width):
+    """A dot per task: full when done, half in progress, empty when left; a count when they would not fit."""
+    if len(tasks) * 12 > width:
+        return False
+    for n, task in enumerate(tasks):
+        box = (x + n * 12, y, x + n * 12 + 8, y + 8)
+        if task.status == 'completed':
+            draw.ellipse(box, fill=ACCENT)
+        else:
+            draw.ellipse(box, outline=ACCENT, width=1)
+            if task.status == 'in_progress':
+                draw.pieslice(box, 90, 270, fill=ACCENT)
+    return True
+
+
+def _render_mascot(session, position, total, now):
+    cv = Canvas(BACKGROUND)
+    y = _top(cv, session, now)
+    done, count = _counts(session)
+    place_bot(cv.ink, bot_sprite('claude', 52, 40), (10, y + 8, 52, 40))
+    title = _wrap(cv.draw, session.title, _text(18), 158, 2)
+    for n, line in enumerate(title):
+        cv.text((72, y + 6 + n * 16), line, _text(18), INK)
+    if not _dots(cv.draw, 72, y + 42, session.tasks, 160):
+        cv.text((72, y + 38), f'{done}/{count} done', _text(18), ACCENT)
+    box_top = y + 58
+    cv.draw.rounded_rectangle((10, box_top, 229, box_top + 58), radius=5, fill='#15161b', outline='#33363d')
+    current = _current(session)
+    if current is None:
+        label, text = 'DONE', f'All {count} tasks done'
+    else:
+        label = 'DOING' if session.tasks[current].status == 'in_progress' else 'NEXT'
+        text = session.tasks[current].title
+    cv.text((18, box_top + 7), label, _pixel(7), ACCENT)
+    for n, line in enumerate(_wrap(cv.draw, text, _text(22), 202, 2)):
+        cv.text((18, box_top + 16 + n * 19), line, _text(22), CURRENT)
+    left = [t for n, t in enumerate(session.tasks) if t.status != 'completed' and n != current]
+    if left:
+        top = box_top + 66
+        cv.text((12, top), 'LEFT', _pixel(7), DIM)
+        rows = max(0, (FOOT - 4 - (top + 11)) // 17)
+        shown = left if len(left) <= rows else left[:max(0, rows - 1)]
+        for n, task in enumerate(shown):
+            cv.text((12, top + 11 + n * 17), _fit(cv.draw, '· ' + task.title, _text(17), 216), _text(17), '#9aa4b1')
+        if len(shown) < len(left) and rows:
+            cv.text((12, top + 11 + len(shown) * 17), f'+{len(left) - len(shown)} more', _text(17), DIM)
+    _footer(cv, session, position, total, now)
+    return cv.finish()
+
+
+RENDERERS = {'list': _render_list, 'mascot': _render_mascot}
+
+
+def render_session(session, style, position, total, now):
+    """The 240x240 RGB screen of `session` in `style`, as screen `position` of `total` in the loop."""
+    if style not in RENDERERS:
+        raise ValueError('Unknown session screen style')
+    return RENDERERS[style](session, position, total, now)
