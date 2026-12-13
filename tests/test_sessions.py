@@ -73,6 +73,15 @@ class ParseTranscriptTests(unittest.TestCase):
             plan(done=[2], start=3)]))
         self.assertEqual(statuses(log), [('Ler', 'completed'), ('Testar', 'completed'), ('PR', 'in_progress')])
 
+    def test_advance_starts_the_next_pending_after_the_current_one(self):
+        log = parse_transcript(write_log(self.d, 's.jsonl', [
+            plan(items=items(('A', 'completed'), ('B', 'pending'), ('C', 'in_progress'), ('D', 'pending'))),
+            plan(advance=True)]))
+        self.assertEqual(statuses(log), [('A', 'completed'), ('B', 'pending'), ('C', 'completed'), ('D', 'in_progress')])
+        log = parse_transcript(write_log(self.d, 't.jsonl', [
+            plan(items=items(('A', 'pending'), ('B', 'in_progress'))), plan(advance=True)]))
+        self.assertEqual(statuses(log), [('A', 'in_progress'), ('B', 'completed')])
+
     def test_task_create_and_update_with_deleted(self):
         entries = create('A', '1') + create('B', '2') + create('C', '3')
         entries += update('1', 'completed') + update('2', 'deleted') + update('9', 'completed')

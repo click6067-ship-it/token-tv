@@ -49,10 +49,11 @@ class _Plan:
             return True
         changed = False
         if data.get('advance') is True:
-            current = next((t for t in self.tasks if t[1] == 'in_progress'), None)
-            if current is not None:
-                current[1] = 'completed'
-                upcoming = next((t for t in self.tasks if t[1] == 'pending'), None)
+            at = next((n for n, t in enumerate(self.tasks) if t[1] == 'in_progress'), None)
+            if at is not None:
+                self.tasks[at][1] = 'completed'
+                order = self.tasks[at + 1:] + self.tasks[:at]  # the next one after it, else the first one left
+                upcoming = next((t for t in order if t[1] == 'pending'), None)
                 if upcoming is not None:
                     upcoming[1] = 'in_progress'
                 changed = True
