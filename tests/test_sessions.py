@@ -1,11 +1,17 @@
 """Reading Claude Code session histories into task lists (synthetic histories only)."""
 import itertools
 import json
+import os
+import time
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
 
 from helpers import temp_dir
-from token_tv.sessions import parse_transcript
+from token_tv import sessions
+from token_tv.sessions import (Session, SessionLog, SessionReader, Task, classify, elapsed_label, homes_from_config,
+                               parse_transcript, select)
 
 T0 = datetime(2026, 12, 13, 10, tzinfo=timezone.utc).timestamp()
 _ids = itertools.count(1)
@@ -126,6 +132,90 @@ class ParseTranscriptTests(unittest.TestCase):
 
     def test_unreadable_file_gives_none(self):
         self.assertIsNone(parse_transcript(self.d / 'missing.jsonl'))
+
+
+def log(tasks, ended, at, title='T', path='p/s.jsonl'):
+    return SessionLog(path=path, project='proj', title=title, tasks=tuple(Task(t, s) for t, s in tasks),
+                      last_activity=at, turn_ended=ended)
+
+
+PENDING = [('a', 'completed'), ('b', 'pending')]
+ALL_DONE = [('a', 'completed'), ('b', 'completed')]
+
+
+def session(key, state, at):
+    return Session(key=key, title=key, tasks=(Task('x', 'pending'),), state=state, last_activity=at)
+
+
+class ClassifyTests(unittest.TestCase):
+    def test_states(self):
+        now = 10_000
+        self.assertEqual(classify(log(PENDING, False, now - 60), now).state, 'working')
+        self.assertEqual(classify(log(PENDING, True, now - 60), now).state, 'stopped')
+        self.assertEqual(classify(log(PENDING, False, now - 601), now).state, 'stopped')
+        self.assertIsNone(classify(log(PENDING, True, now - 7201), now))
+        self.assertEqual(classify(log(ALL_DONE, True, now - 599), now).state, 'done')
+        self.assertIsNone(classify(log(ALL_DONE, True, now - 601), now))
+        self.assertIsNone(classify(log((), True, now - 60), now))
+        self.assertIsNone(classify(log(PENDING, False, None), now))
+
+    def test_title_falls_back_to_project(self):
+        self.assertEqual(classify(log(PENDING, False, 9_990, title=None), 10_000).title, 'proj')
+        self.assertEqual(classify(log(PENDING, False, 9_990, title='Mine'), 10_000).title, 'Mine')
+
+    def test_select_orders_and_limits(self):
+        chosen = select([session('s100', 'stopped', 100), session('w800', 'working', 800), session('d950', 'done', 950),
+                         session('s50', 'stopped', 50), session('w900', 'working', 900)])
+        self.assertEqual([s.key for s in chosen], ['s50', 's100', 'w900'])
+        chosen = select([session('d1', 'done', 1), session('w2', 'working', 2), session('d3', 'done', 3)], limit=5)
+        self.assertEqual([s.key for s in chosen], ['w2', 'd3', 'd1'])
+
+    def test_elapsed_label_steps(self):
+        self.assertEqual([elapsed_label(s) for s in (0, 599, 600, 1199, 3000, 3599, 3600, 7199, 7200, 99999)],
+                         ['<10m', '<10m', '10m', '10m', '50m', '50m', '1h', '1h', '2h', '2h'])
+
+    def test_homes_from_config(self):
+        config = {'accounts': [{'provider': 'claude', 'source_home': '~/a'}, {'provider': 'claude', 'source_home': '~/a'},
+                               {'provider': 'codex', 'source_home': '~/.codex'}]}
+        self.assertEqual(homes_from_config(config), [Path('~/a').expanduser()])
+        self.assertEqual(homes_from_config({'accounts': [{'provider': 'codex'}]}), [Path('~/.claude').expanduser()])
+        self.assertEqual(homes_from_config({}), [Path('~/.claude').expanduser()])
+
+
+class ReaderTests(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_dir(self)
+        self.projects = self.home / 'projects'
+
+    def working(self, folder, name):
+        now = time.time()
+        entries = [plan(items=items(('A', 'in_progress'), ('B', 'pending')))]
+        entries[0]['timestamp'] = datetime.fromtimestamp(now - 30, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+        return write_log(folder, name, entries)
+
+    def test_reader_skips_subagents_and_old_files_and_caches(self):
+        recent = self.working(self.projects, 's.jsonl')
+        self.working(self.projects / 'proj' / 's', 'subagents.jsonl')  # <project>/<session>/... is not a session
+        old = self.working(self.projects, 'old.jsonl')
+        os.utime(old, (time.time() - 3 * 3600, time.time() - 3 * 3600))
+        reader = SessionReader([self.home])
+        with mock.patch('token_tv.sessions.parse_transcript', wraps=sessions.parse_transcript) as parse:
+            self.assertEqual([s.key for s in reader.read(time.time())], [str(recent)])
+            self.assertEqual(parse.call_count, 1)
+            reader.read(time.time())
+            self.assertEqual(parse.call_count, 1)  # unchanged file: not read again
+            with recent.open('a', encoding='utf-8') as f:
+                f.write('\n')
+            reader.read(time.time())
+            self.assertEqual(parse.call_count, 2)
+
+    def test_reader_with_missing_home_is_empty(self):
+        self.assertEqual(SessionReader([self.home / 'nope']).read(time.time()), [])
+
+    def test_reader_skips_a_file_it_cannot_stat(self):
+        self.working(self.projects, 's.jsonl')
+        with mock.patch('pathlib.Path.stat', side_effect=OSError('path too long')):
+            self.assertEqual(SessionReader([self.home]).read(time.time()), [])
 
 
 if __name__ == '__main__':

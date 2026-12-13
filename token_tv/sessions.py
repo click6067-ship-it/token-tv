@@ -144,3 +144,93 @@ def parse_transcript(path):
     chosen = plan.tasks if last == 'plan' else list(tools.tasks.values()) if last == 'tools' else []
     return SessionLog(path=str(path), project=path.parent.name, title=title,
                       tasks=tuple(Task(t, s) for t, s in chosen), last_activity=activity, turn_ended=turn_ended)
+
+
+IDLE_STOP = 600  # seconds without news before a session whose turn has not ended counts as stopped (the user's pick)
+STOPPED_KEEP = 7200  # a stopped session stays on the clock this long after it last did something
+DONE_KEEP = 600  # a finished session stays this long after it last did something
+MAX_SESSIONS = 3
+
+
+@dataclass(frozen=True)
+class Session:
+    key: str  # the history file's path
+    title: str
+    tasks: tuple[Task, ...]
+    state: str  # 'working', 'stopped' or 'done'
+    last_activity: float
+
+
+def classify(log, now):
+    """The session worth a screen that `log` is at `now`, or None: no task list, or quiet too long."""
+    if not log.tasks or log.last_activity is None:
+        return None
+    quiet = now - log.last_activity
+    if all(t.status == 'completed' for t in log.tasks):
+        state = 'done' if quiet <= DONE_KEEP else None
+    elif not log.turn_ended and quiet <= IDLE_STOP:
+        state = 'working'
+    else:
+        state = 'stopped' if quiet <= STOPPED_KEEP else None
+    if state is None:
+        return None
+    return Session(key=log.path, title=log.title or log.project, tasks=log.tasks, state=state,
+                   last_activity=log.last_activity)
+
+
+def select(sessions, limit=MAX_SESSIONS):
+    """The sessions in loop order: stopped (the longest stopped first), working (the latest first), then done."""
+    stopped = sorted((s for s in sessions if s.state == 'stopped'), key=lambda s: s.last_activity)
+    working = sorted((s for s in sessions if s.state == 'working'), key=lambda s: -s.last_activity)
+    done = sorted((s for s in sessions if s.state == 'done'), key=lambda s: -s.last_activity)
+    return (stopped + working + done)[:limit]
+
+
+def elapsed_label(seconds):
+    """How long ago, in steps that change at most every ten minutes: time passing alone redraws nothing sooner."""
+    if seconds < 600:
+        return '<10m'
+    if seconds < 3600:
+        return f'{int(seconds // 600) * 10}m'
+    return '1h' if seconds < 7200 else '2h'
+
+
+def homes_from_config(config):
+    """The Claude home folder of every Claude account in the config, else the default one."""
+    homes = []
+    for account in config.get('accounts') or []:
+        if isinstance(account, dict) and account.get('provider') == 'claude' and account.get('source_home'):
+            home = Path(str(account['source_home'])).expanduser()
+            if home not in homes:
+                homes.append(home)
+    return homes or [Path('~/.claude').expanduser()]
+
+
+class SessionReader:
+    """The sessions of `homes` worth a screen. A history file is read again only once its size or time changes."""
+
+    def __init__(self, homes):
+        self.homes = [Path(h) for h in homes]
+        self.seen = {}  # path -> ((size, mtime_ns), SessionLog)
+
+    def read(self, now):
+        found, kept = [], {}
+        for home in self.homes:
+            for path in home.glob('projects/*/*.jsonl'):
+                try:
+                    stat = path.stat()
+                except OSError:  # gone meanwhile, or a path Windows cannot open (over 260 characters)
+                    continue
+                if stat.st_mtime < now - STOPPED_KEEP:
+                    continue
+                mark = (stat.st_size, stat.st_mtime_ns)
+                cached = self.seen.get(str(path))
+                parsed = cached[1] if cached and cached[0] == mark else parse_transcript(path)
+                if parsed is None:
+                    continue
+                kept[str(path)] = (mark, parsed)
+                session = classify(parsed, now)
+                if session is not None:
+                    found.append(session)
+        self.seen = kept
+        return select(found)
