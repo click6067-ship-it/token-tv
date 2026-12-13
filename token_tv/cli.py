@@ -293,7 +293,8 @@ def show(args):
                       headers={'Content-Type': 'application/json'})
     try:
         with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
-            held = json.loads(response.read(65536))['held']
+            answer = json.loads(response.read(65536))
+            held = answer['held']
     except HTTPError as refusal:
         try:
             print(json.loads(refusal.read(65536))['error'])
@@ -303,12 +304,13 @@ def show(args):
     except (OSError, ValueError, KeyError, TypeError, HTTPException):
         print(missing)
         return 1
-    if held is None:
-        print('Back to the loop')
-    elif held['screen'] == 1:
-        print('Holding the face')
-    else:
-        print(f"Holding screen {held['screen']}: {held.get('title') or 'a session'}")
+    said = ('Back to the loop' if held is None else 'Holding the face' if held['screen'] == 1 else
+            f"Holding screen {held['screen']}: {held.get('title') or 'a session'}")
+    if answer.get('status') == 'preview_only':  # a key that changes nothing on a clock says why
+        said += ' (no clock connected: nothing reaches a clock)'
+    elif answer.get('status') == 'error' or answer.get('problem'):
+        said += f" (the clock gets no pictures now: {(answer.get('problem') or {}).get('text') or 'see the dashboard'})"
+    print(said)
     return 0
 
 

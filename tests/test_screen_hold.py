@@ -118,7 +118,9 @@ class ShowEndpointTests(unittest.TestCase):
 
     def test_show_and_release(self):
         with self.show(b'{"screen": 2}') as response:
-            self.assertEqual(json.load(response)['held'], {'screen': 2, 'title': 'Alpha'})
+            answer = json.load(response)
+        self.assertEqual(answer['held'], {'screen': 2, 'title': 'Alpha'})
+        self.assertEqual(answer['status'], 'preview_only')  # this config has no clock: the command can say so
         with urlopen(self.root + '/display') as response:
             self.assertEqual(json.load(response)['held'], {'screen': 2, 'title': 'Alpha'})
         with self.show(b'{"screen": 0}') as response:
@@ -167,6 +169,10 @@ class ShowEndpointTests(unittest.TestCase):
         root = self.serve(local_only=False, names=['clockbox'])
         with urlopen(root + '/display') as response:
             self.assertEqual(json.load(response)['held'], {'screen': 2})
+        for path, body in (('/display/style', b'{"style": "digital"}'),
+                           ('/display/sessions', b'{"enabled": true, "style": "list"}')):
+            with urlopen(Request(root + path, data=body, headers={'Content-Type': 'application/json'})) as response:
+                self.assertEqual(json.load(response)['held'], {'screen': 2}, path)
 
 
 class ClockHoldTests(unittest.TestCase):
@@ -220,6 +226,19 @@ class ClockHoldTests(unittest.TestCase):
         with Image.open(io.BytesIO(image)) as held:
             corner = held.convert('RGB').crop((180, 216, 240, 240))
             self.assertTrue(any(p[0] > 180 and 90 < p[1] < 150 for p in corner.getdata()))  # HOLD, in the accent colour
+
+    def test_a_key_while_a_redraw_waits_still_goes_at_once(self):
+        rig = self.rig()
+        loop_ends = rig.end_of_loop()
+        rig.clock.advance(1)
+        self.assertEqual(self.post(rig, '/display/style', {'style': 'digital'})[0], 200)  # waits for the loop's end
+        rig.clock.settle()
+        asked = rig.clock.now()
+        self.post(rig, '/display/show', {'screen': 3})
+        rig.clock.settle()
+        self.assertEqual(self.on_clock(rig)[:3], b'\xff\xd8\xff')
+        self.assertLess(rig.uploads()[-1], loop_ends)
+        self.assertGreaterEqual(rig.uploads()[-1], asked)
 
     def test_zero_brings_back_the_loop(self):
         rig = self.rig()
@@ -292,9 +311,15 @@ class ShowCommandTests(unittest.TestCase):
 
     def test_show_talks_to_the_running_tokentv(self):
         (self.dir / 'tt' / 'state' / 'live.url').write_text(self.root, encoding='utf-8')
-        self.assertEqual(self.run_show(2), (0, 'Holding screen 2: Alpha'))
-        self.assertEqual(self.run_show(1), (0, 'Holding the face'))
+        self.assertEqual(self.run_show(2), (0, 'Holding screen 2: Alpha (no clock connected: nothing reaches a clock)'))
+        self.prefs.config['device_url'] = 'http://192.0.2.9'
+        self.prefs.status = 'error'
+        self.prefs.problem('no_answer', 'http://192.0.2.9')
+        code, out = self.run_show(1)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith('Holding the face (the clock gets no pictures now: '), out)
         self.assertEqual(self.run_show(5), (1, 'No screen 5: the loop has the face and 2 sessions'))
+        self.prefs.status, self.prefs.trouble = 'ok', None
         self.assertEqual(self.run_show(0), (0, 'Back to the loop'))
 
 

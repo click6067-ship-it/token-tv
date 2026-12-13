@@ -727,9 +727,7 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             url = urlparse(self.path)
             path = url.path
             snapshot = store.snapshot()
-            display = preferences.snapshot() if preferences else {'style': 'pixel', 'status': 'preview_only', 'styles': list(STYLES)}
-            if not local_only and display.get('held'):  # open to the network: the held screen's number only
-                display['held'] = {'screen': display['held']['screen']}
+            display = self.display_view() if preferences else {'style': 'pixel', 'status': 'preview_only', 'styles': list(STYLES)}
             snapshot['display'] = display
             content_type = "application/json; charset=utf-8"
             if path == "/":
@@ -844,7 +842,14 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             except (OSError, ValueError):  # the config could not be written, or read back (edited by hand, say)
                 self.send_error(500, 'Could not save display choice')
                 return
-            self.reply(200, json.dumps(preferences.snapshot()).encode())
+            self.reply(200, json.dumps(self.display_view()).encode())
+
+        def display_view(self):
+            """The display settings for an answer; open to the network, the held screen's number only, no title."""
+            display = preferences.snapshot()
+            if not local_only and display.get('held'):
+                display['held'] = {'screen': display['held']['screen']}
+            return display
 
         def show_request(self):
             """POST /display/show {"screen": 0-9}: hold that screen on the clock now (0 lets go). From this computer
@@ -875,7 +880,9 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             except NoScreen as refusal:
                 self.reply(409, json.dumps({'error': str(refusal)}).encode())
                 return
-            self.reply(200, json.dumps({'held': preferences.held_payload(local_only)}).encode())
+            display = self.display_view()  # whether pictures reach the clock now: the command says so beside the screen
+            self.reply(200, json.dumps({'held': display['held'], 'status': display['status'],
+                                        'problem': display['problem']}).encode())
 
         def sessions_request(self):
             """POST /display/sessions {"enabled": bool, "style": "list" | "mascot"}: the session screens, saved."""
@@ -902,7 +909,7 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             except (OSError, ValueError):
                 self.send_error(500, 'Could not save session screens choice')
                 return
-            self.reply(200, json.dumps(preferences.snapshot()).encode())
+            self.reply(200, json.dumps(self.display_view()).encode())
 
         def moment_refusal(self, body=True):
             """Why a moment request is refused, as (status, words), or None. Only this computer may tell TokenTV a
@@ -1140,6 +1147,7 @@ def main(argv=None, ready=None):
     # the first of them: as the loop the clock plays then ends (moments.CLOCK), or None.
     failed = {'break': 0, 'again': None}
     kick = threading.Event()  # set when the moments change, and to stop: a wait for a loop's end looks again
+    shown_hold = {'count': 0}  # preferences.hold_count as the clock's picture went: another one goes at once
     preferences.on_hold = lambda: (kick.set(), preferences.changed.set('show'))  # a key: at once, not at the loop's end
     agents = moments.Moments({account.get('provider') for account in config['accounts']},
                              wake=lambda: (kick.set(), preferences.changed.set('moment')), active=ACTIVE_SECONDS)
@@ -1234,6 +1242,7 @@ def main(argv=None, ready=None):
         is due as it ends."""
         nonlocal last_upload
         begun, on = moments.CLOCK.now(), {}
+        shown_hold['count'] = preferences.hold_count  # what a key held as this picture went (a new key: at once)
         try:
             slot, sent = device.put(name, image, digest)
             receipts.extend(sent)
@@ -1337,6 +1346,8 @@ def main(argv=None, ready=None):
                     elif entry and style == 'arcade' and moments.urgent(agents.wanted()[0]):  # it came meanwhile: first
                         return None
                     held = holding_session()
+                    if held and entry:  # a one-off's own first picture while a session is held: it waits for 0
+                        return None
                     if held:  # a key holds a session: its screen alone, no moment, no one-off
                         egg = quiet_loop = None
                         follows, (what, since, mark) = False, (None, None, None)
@@ -1358,7 +1369,8 @@ def main(argv=None, ready=None):
                     # The clock plays and answers on one core: while it takes a picture the animation holds. So
                     # the send and the switch go together as the loop ends: the loop plays out whole, holds a
                     # moment, and the new one starts. A one-off's event or a box's cut-in waits for it too.
-                    due = None if at_once else switch_at(shown, came, moments.CLOCK.now())  # a key: at once
+                    due = (None if at_once or preferences.hold_count != shown_hold['count']  # a key: at once
+                           else switch_at(shown, came, moments.CLOCK.now()))
                     if follows and due is not None and what != displayed['what']:  # as sync_moments would show it
                         due = min(due, switch_at(shown, since, moments.CLOCK.now()))
                     if due is not None and not hold(due, seen, what, follows):
@@ -1465,7 +1477,8 @@ def main(argv=None, ready=None):
             drawn = moments.overlay(base(), what, mark)
             image, name, digest, paced = picture(drawn, 'arcade', None, session_screens(what))
             readable = said(drawn, what)
-            due = switch_at(shown, since, moments.CLOCK.now())  # the end of the loop that was playing when it became due
+            due = (None if preferences.hold_count != shown_hold['count'] else  # a key: at once
+                   switch_at(shown, since, moments.CLOCK.now()))  # the end of the loop that was playing when it became due
             if due is not None and not hold(due, seen, what):
                 if stopping.is_set():
                     return
@@ -1489,10 +1502,10 @@ def main(argv=None, ready=None):
     def quiet_wait(seconds):
         """Wait out a one-off's quiet loop; True when TokenTV stops or an agent's moment wants the clock first, the
         break included, which comes due with time alone (the usual face's states wait for the quiet loop's end)."""
-        end = moments.CLOCK.now() + seconds
+        end, held = moments.CLOCK.now() + seconds, preferences.hold_count
         while not stopping.is_set() and moments.CLOCK.now() < end:
             kick.clear()
-            if moments.urgent(agents.wanted()[0]):
+            if moments.urgent(agents.wanted()[0]) or preferences.hold_count != held:  # a key: the screen goes now
                 return True
             turn = agents.next_change()
             moments.CLOCK.wait(kick, min(end, end if turn is None else turn) - moments.CLOCK.now())
