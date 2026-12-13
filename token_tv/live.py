@@ -339,6 +339,13 @@ def with_sessions(image, sessions, style, now):
         return image
 
 
+def held_still(session, style, screen, now):
+    """The JPEG of a session held by a key: its screen alone, HOLD in its corner (the clock's and the preview's)."""
+    buffer = io.BytesIO()
+    render_session(session, style, screen, screen, now, held=True).save(buffer, format='JPEG', quality=92, subsampling=0)
+    return buffer.getvalue()
+
+
 def from_this_computer(client_address):
     """Whether a request came from this computer: a loopback address over TCP, or the state folder's socket."""
     if not isinstance(client_address, tuple):
@@ -751,7 +758,11 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 # the sessions' names and tasks to itself.
                 if preferences is not None and local_only and style == display['style']:
                     now = time.time()
-                    body = with_sessions(body, preferences.screens(now), display['sessions']['style'], now)
+                    held = preferences.held_view(now)  # what a key holds: shown as the clock shows it
+                    if held and held[0] == 'session':
+                        body = held_still(held[1], display['sessions']['style'], held[2], now)
+                    elif held is None:
+                        body = with_sessions(body, preferences.screens(now), display['sessions']['style'], now)
                 content_type = "image/gif" if body[:4] == b"GIF8" else "image/jpeg"
             elif path == '/themes':
                 body = json.dumps(theme_payload()).encode()
@@ -1270,11 +1281,7 @@ def main(argv=None, ready=None):
 
     def held_picture(session, screen):
         """(image, file name, digest) of the held session's screen: one still picture, HOLD in its corner."""
-        drawn = render_session(session, preferences.snapshot()['sessions']['style'], screen, screen, time.time(),
-                               held=True)
-        buffer = io.BytesIO()
-        drawn.save(buffer, format='JPEG', quality=92, subsampling=0)
-        image = buffer.getvalue()
+        image = held_still(session, preferences.snapshot()['sessions']['style'], screen, time.time())
         return image, FILES[0], hashlib.sha256(image).hexdigest()
 
     def picture(snapshot, style, egg=None, sessions=()):

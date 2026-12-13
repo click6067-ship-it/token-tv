@@ -149,6 +149,19 @@ class ShowEndpointTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 403)
         self.assertIsNone(self.prefs.held_payload(True))
 
+    def test_the_preview_shows_what_is_held(self):
+        with urlopen(self.root + '/frame/0.jpg') as response:
+            self.assertEqual(response.read()[:4], b'GIF8')  # the loop: face and both sessions
+        self.prefs.hold_screen(2, self.now)
+        with urlopen(self.root + '/frame/0.jpg') as response:
+            held = response.read()
+        self.assertEqual(held[:3], b'\xff\xd8\xff')  # the held session alone
+        self.prefs.hold_screen(1, self.now)
+        with urlopen(self.root + '/frame/0.jpg') as response:
+            face = response.read()
+        self.assertEqual(face[:3], b'\xff\xd8\xff')  # the Digital face alone
+        self.assertNotEqual(face, held)
+
     def test_network_dashboard_shows_no_title(self):
         self.prefs.hold_screen(2, self.now)
         root = self.serve(local_only=False, names=['clockbox'])

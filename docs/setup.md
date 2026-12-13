@@ -125,6 +125,14 @@ files, only to draw the picture, written nowhere else. A dashboard opened to the
 without them. Sessions in the cloud are not on this computer and do not show. Text in a script the clock's font does
 not have shows as `?`. Agent moments of their own (a wait, a bow, a pet) and one-off scenes keep their loop to
 themselves.
+
+**Hold one screen with a key.** Each screen's corner shows its number: the face is 1, the sessions 2, 3 and so on.
+`token-tv show 2` holds screen 2 on the clock at once (the screen's corner says `HOLD`) and keeps to that session even
+when the loop's order changes; `token-tv show 1` holds the face; `token-tv show 0` brings the loop back from the start.
+Bind them to keys: on Windows the [AutoHotkey example](../examples/hotkeys) uses Right Ctrl + Right Shift + a number;
+on a Mac a Shortcuts action, on Linux your desktop's shortcuts or `xbindkeys`, each running `token-tv show N`. TokenTV
+never watches the keyboard, and takes these only from this computer. While a session is held, agent moments and
+one-off scenes wait for 0; a held session that finishes or stops counting lets go by itself.
 </details>
 
 ## Make it yours
