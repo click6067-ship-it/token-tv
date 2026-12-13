@@ -146,8 +146,8 @@ class ReadCodexTests(unittest.TestCase):
         self.write(meta(), event('task_started', 1), ask(2), event('task_complete', 3))
         s = self.session()
         self.assertEqual((s.state, s.waiting), ('stopped', True))
-        self.assertEqual(self.session(T0 + 3 + 7199).state, 'stopped')
-        self.assertIsNone(self.session(T0 + 3 + 7201))
+        self.assertEqual(self.session(T0 + 3 + 899).state, 'stopped')
+        self.assertIsNone(self.session(T0 + 3 + 901))  # quiet 15 minutes: off the clock
 
     def test_answered_question_is_not_waiting(self):
         self.write(meta(), event('task_started', 1), ask(2), item('UserMessage', 3, content=[{'type': 'text', 'text': 'yes'}]),
