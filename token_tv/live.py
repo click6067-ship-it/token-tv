@@ -328,6 +328,17 @@ class Wake:
             return why
 
 
+def with_sessions(image, sessions, style, now):
+    """`image` with a screen for each of `sessions` after it; `image` alone when there are none, or when drawing them
+    fails: the session screens never cost the usual face."""
+    if not sessions:
+        return image
+    try:
+        return session_loop(image, sessions, style, now)
+    except Exception:  # noqa: BLE001
+        return image
+
+
 def session_choice(value):
     """The saved session screens choice, or off in the List style when it is missing or not one TokenTV knows."""
     if (isinstance(value, dict) and set(value) == {'enabled', 'style'} and isinstance(value['enabled'], bool)
@@ -375,7 +386,10 @@ class DisplayPreferences:
         if not enabled:
             return []
         with self.reading:  # the clock's loop and the dashboard's preview read from one cache
-            return self.reader.read(now)
+            try:
+                return self.reader.read(now)
+            except Exception:  # noqa: BLE001 — a history that breaks the reader costs its screens, not the face
+                return []
 
     def set_style(self, style):
         if style not in STYLES:
@@ -654,9 +668,11 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 if pace and pace.get('at') is not None:  # the pace ticks where the clock's picture has them
                     snapshot['pace_at'] = pace['at']
                 body = render_page(snapshot, int(path[7]), style)
-                if preferences is not None and style == display['style']:  # the clock's own face: its whole loop
+                # The clock's own face: its whole loop. Only on this computer: a dashboard open to the network keeps
+                # the sessions' names and tasks to itself.
+                if preferences is not None and local_only and style == display['style']:
                     now = time.time()
-                    body = session_loop(body, preferences.screens(now), display['sessions']['style'], now)
+                    body = with_sessions(body, preferences.screens(now), display['sessions']['style'], now)
                 content_type = "image/gif" if body[:4] == b"GIF8" else "image/jpeg"
             elif path == '/themes':
                 body = json.dumps(theme_payload()).encode()
@@ -1125,6 +1141,11 @@ def main(argv=None, ready=None):
         readout: not behind SLOW, BOO! or SULKING. A word's minute on the clock starts only once it does."""
         return bool(what and what[0] == 'state' and what[3]) and word_readable(drawn)
 
+    def session_screens(what):
+        """The sessions at work, to go after the usual face (with or without a ghost, the back turned or the thinking
+        word: moments.urgent's 'state'); a moment of its own (a wait, a bow, a pet) keeps its loop to itself."""
+        return preferences.screens(time.time()) if what is None or what[0] == 'state' else ()
+
     def picture(snapshot, style, egg=None, sessions=()):
         """(image, its file name, digest, when its pace ticks stand) for `snapshot` on `style`, with a screen for
         each of `sessions` after it. Time passing alone moves no pace tick on the clock (x4): a picture that differs
@@ -1132,9 +1153,7 @@ def main(argv=None, ready=None):
         them as they stand now."""
         def drawn(at):
             image = render_page(dict(snapshot, pace_at=at), 0, style, egg=egg)
-            if sessions:
-                image = session_loop(image, sessions, preferences.snapshot()['sessions']['style'], time.time())
-            return image
+            return with_sessions(image, sessions, preferences.snapshot()['sessions']['style'], time.time())
         if style == 'arcade' and pace['at'] is not None and last_upload:
             image = drawn(pace['at'])
             name, digest = FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest()
@@ -1182,8 +1201,7 @@ def main(argv=None, ready=None):
                     follows = style == 'arcade' and egg is None  # a one-off takes the whole loop: no moment in it
                     what, since, mark = agents.wanted() if follows else (None, None, None)
                     drawn = moments.overlay(snapshot, what, mark)
-                    # The sessions at work go after the usual face; a moment or a one-off keeps its loop to itself.
-                    screens = preferences.screens(time.time()) if egg is None and what is None else ()
+                    screens = session_screens(what) if egg is None else ()
                     image, name, digest, paced = picture(drawn, style, egg, screens)
                     readable = said(drawn, what)
                     if (name, digest) == last_upload:  # identical frames are not rewritten to flash
@@ -1300,7 +1318,7 @@ def main(argv=None, ready=None):
                 cycle(False)  # shows is not known (a send failed): one in full, drawn from what TokenTV has, with the
                 continue  # moment, at once or as the loop it holds ends
             drawn = moments.overlay(base(), what, mark)
-            image, name, digest, paced = picture(drawn, 'arcade')
+            image, name, digest, paced = picture(drawn, 'arcade', None, session_screens(what))
             readable = said(drawn, what)
             due = switch_at(shown, since, moments.CLOCK.now())  # the end of the loop that was playing when it became due
             if due is not None and not hold(due, seen, what):

@@ -6,6 +6,7 @@ The task list comes from the two tools that keep one: the desktop app's `update_
 `TaskCreate` / `TaskUpdate`.
 """
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -97,8 +98,14 @@ class _TaskTools:
 
 def parse_transcript(path):
     """The session in the history file `path`, or None when it cannot be read. A line that is not JSON (one being
-    written now, say) is skipped."""
-    path = Path(path)
+    written now, say) is skipped; a file that breaks the reader in any other way is left out, never the clock."""
+    try:
+        return _parse(Path(path))
+    except Exception:  # noqa: BLE001 — one odd history must not stop the usual face
+        return None
+
+
+def _parse(path):
     plan, tools, last = _Plan(), _TaskTools(), None  # last: which list changed last ('plan' or 'tools')
     title, activity, turn_ended = None, None, False
     try:
@@ -183,7 +190,11 @@ def select(sessions, limit=MAX_SESSIONS):
     stopped = sorted((s for s in sessions if s.state == 'stopped'), key=lambda s: s.last_activity)
     working = sorted((s for s in sessions if s.state == 'working'), key=lambda s: -s.last_activity)
     done = sorted((s for s in sessions if s.state == 'done'), key=lambda s: -s.last_activity)
-    return (stopped + working + done)[:limit]
+    chosen = (stopped + working + done)[:limit]
+    # The latest working ones get the places, shown in a fixed order: two sessions at work take turns being the
+    # latest with every message, and a swap alone would send the clock a new picture.
+    kept = sorted((s for s in chosen if s.state == 'working'), key=lambda s: s.key)
+    return [s for s in chosen if s.state == 'stopped'] + kept + [s for s in chosen if s.state == 'done']
 
 
 def elapsed_label(seconds):
@@ -196,14 +207,15 @@ def elapsed_label(seconds):
 
 
 def homes_from_config(config):
-    """The Claude home folder of every Claude account in the config, else the default one."""
-    homes = []
+    """The default Claude home ($CLAUDE_CONFIG_DIR, else ~/.claude), where everyday sessions are, and the home of every
+    Claude account in the config (a login TokenTV keeps for itself reads usage only, but it may be the one in use)."""
+    homes = [Path(os.environ.get('CLAUDE_CONFIG_DIR') or '~/.claude').expanduser()]
     for account in config.get('accounts') or []:
         if isinstance(account, dict) and account.get('provider') == 'claude' and account.get('source_home'):
             home = Path(str(account['source_home'])).expanduser()
             if home not in homes:
                 homes.append(home)
-    return homes or [Path('~/.claude').expanduser()]
+    return homes
 
 
 class SessionReader:

@@ -63,6 +63,16 @@ class RenderSessionTests(unittest.TestCase):
         for style in SESSION_STYLES:
             self.assertEqual(render_session(hard, style, 3, 3, NOW).size, (240, 240))
 
+    def test_text_the_font_cannot_draw_shows_question_marks(self):
+        from token_tv.session_faces import _drawable, _text
+        self.assertEqual(_drawable('Ação ok', _text(30)), 'Ação ok')
+        self.assertEqual(_drawable('Привет 日本', _text(30)), '?????? ??')
+        cyrillic = session('working', title='Миграция', tasks=[('Проверка', 'in_progress')])
+        blank = session('working', title=' ', tasks=[(' ', 'in_progress')])
+        for style in SESSION_STYLES:
+            self.assertNotEqual(render_session(cyrillic, style, 1, 1, NOW).tobytes(),
+                                render_session(blank, style, 1, 1, NOW).tobytes(), style)
+
     def test_unknown_style(self):
         with self.assertRaises(ValueError):
             render_session(session('working'), 'grid', 1, 1, NOW)

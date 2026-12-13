@@ -4,9 +4,10 @@ A screen says, from across a desk, whether a session is moving, done or stuck: i
 done, what it is doing and what is left. A stopped one (tasks left, nothing happening) gets a red band. Durations
 move in ten-minute steps (sessions.elapsed_label), so time passing alone changes no picture sooner.
 """
+import functools
 import io
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from token_tv import gif
 from token_tv.device import LIMITS
@@ -36,9 +37,24 @@ def _pixel(size):
     return face('press-start-2p.ttf', size)
 
 
+@functools.lru_cache(maxsize=4096)
+def _glyph(font, char):
+    """How `char` draws in `font`: its pixels, which match the 'no such glyph' mark when the font has none."""
+    image = Image.new('L', (64, 64))
+    ImageDraw.Draw(image).text((8, 8), char, font=font, fill=255)
+    return image.tobytes()
+
+
+def _drawable(text, font):
+    """`text` with every character the font has no glyph for (other scripts, emoji) as '?', so a row never draws as
+    nothing."""
+    missing = _glyph(font, '\U0010ffff')
+    return ''.join(c if c.isspace() or ord(c) < 128 or _glyph(font, c) != missing else '?' for c in str(text))
+
+
 def _fit(draw, text, font, width):
     """`text` cut with '..' to fit `width` px."""
-    text = ' '.join(str(text).split())
+    text = ' '.join(_drawable(text, font).split())
     if draw.textlength(text, font=font) <= width:
         return text
     while text and draw.textlength(text.rstrip() + '..', font=font) > width:
@@ -48,7 +64,7 @@ def _fit(draw, text, font, width):
 
 def _wrap(draw, text, font, width, lines):
     """`text` over at most `lines` lines of `width` px, the last one cut with '..'."""
-    words, out = ' '.join(str(text).split()).split(' '), []
+    words, out = ' '.join(_drawable(text, font).split()).split(' '), []
     while words and len(out) < lines - 1:
         line = words.pop(0)
         while words and draw.textlength(line + ' ' + words[0], font=font) <= width:

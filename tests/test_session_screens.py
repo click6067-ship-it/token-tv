@@ -2,6 +2,7 @@
 import http.client
 import io
 import json
+import os
 import threading
 import time
 import unittest
@@ -42,10 +43,18 @@ def post(root, body):
     return urlopen(Request(root + '/display/sessions', data=body, headers={'Content-Type': 'application/json'}))
 
 
+def own_claude_home(test, home):
+    """The default Claude home is `home` for this test: never the computer's own ~/.claude."""
+    patcher = mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(home)})
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 class PreferenceTests(unittest.TestCase):
     def setUp(self):
         self.dir = temp_dir(self)
         self.home = self.dir / 'home'
+        own_claude_home(self, self.home)
         self.path = self.dir / 'config.json'
 
     def prefs(self, **extra):
@@ -72,6 +81,12 @@ class PreferenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prefs.set_sessions(True, 'grid')
 
+    def test_a_broken_reader_shows_no_sessions(self):
+        prefs = self.prefs()
+        prefs.set_sessions(True, 'list')
+        with mock.patch.object(prefs.reader, 'read', side_effect=RuntimeError('boom')):
+            self.assertEqual(prefs.screens(time.time()), [])
+
     def test_screens_only_when_on(self):
         history(self.home, time.time() - 30)
         prefs = self.prefs()
@@ -84,6 +99,7 @@ class EndpointTests(unittest.TestCase):
     def setUp(self):
         self.dir = temp_dir(self)
         self.home = self.dir / 'home'
+        own_claude_home(self, self.home)
         self.path = self.dir / 'config.json'
         config = {'accounts': [dict(ACCOUNT, source_home=str(self.home))], 'display_style': 'digital'}
         self.path.write_text(json.dumps(config), encoding='utf-8')
@@ -111,6 +127,18 @@ class EndpointTests(unittest.TestCase):
                 post(self.root, body)
             self.assertEqual(caught.exception.code, 400, body)
         self.assertNotIn('session_screens', load_config(self.path))
+
+    def test_a_dashboard_open_to_the_network_keeps_sessions_out_of_its_preview(self):
+        history(self.home, time.time() - 30)
+        self.prefs.set_sessions(True, 'list')
+        store = UsageStore([ACCOUNT], fetch=mock.Mock(return_value=dict(ACCOUNT, status='ok', windows=[], fetched_at=100)))
+        store.refresh()
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler(store, self.prefs, local_only=False, names=['clockbox']))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with urlopen(f'http://127.0.0.1:{server.server_port}/frame/0.jpg') as response:
+            self.assertEqual(response.read()[:3], b'\xff\xd8\xff')
 
     def test_preview_of_the_clocks_face_has_the_sessions(self):
         history(self.home, time.time() - 30)
@@ -165,6 +193,32 @@ class LoopTests(unittest.TestCase):
         rig.clock.advance(5 * 60)
         rig.clock.settle()
         self.assertEqual(len(rig.uploads()), sent)
+
+    def test_a_broken_loop_still_sends_the_face(self):
+        history(self.home, time.time() - 30)
+        said = io.StringIO()
+        with mock.patch.object(live, 'session_loop', side_effect=RuntimeError('boom')), mock.patch('sys.stdout', said):
+            rig = Rig(self, model='ultra')
+            face = rig.showing()[0]
+            self.switch_on(rig)
+            rig.clock.advance(3 * rig.loop(face))
+            rig.clock.settle()
+        self.assertNotIn('poll failed', said.getvalue())  # the clock's turn went through, with the face alone
+        self.assertEqual(rig.showing()[0], face)
+
+    def test_the_usual_face_with_a_ghost_keeps_the_sessions(self):
+        history(self.home, time.time() - 30)
+        rig = Rig(self)
+        self.switch_on(rig)
+        rig.clock.advance(3 * rig.loop(rig.showing()[0]))
+        rig.clock.settle()
+        since = rig.clock.now()
+        rig.say('claude.deleted')  # a ghost round Clawd: the usual face, not a one-off
+        rig.clock.advance(3 * rig.loop(rig.showing()[0]))
+        rig.clock.settle()
+        pictures = [image for when, image in rig.played if when >= since]
+        self.assertTrue(pictures)
+        self.assertTrue(all(6000 in gif_delays(image) for image in pictures))
 
     def test_a_moment_goes_without_the_sessions(self):
         history(self.home, time.time() - 30)

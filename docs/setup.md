@@ -106,8 +106,9 @@ Like the other still faces it shows no agent moments: those are Arcade's.
 
 <br>
 
-For Claude Code sessions you leave working on their own: tick **Show working sessions** under **Clock display**
-and the clock plays your face, then a screen for each session at work, then your face again. Each screen shows the
+For Claude Code sessions you leave working on their own: under **Clock display**, set **Working sessions** to
+**List** or **Mascot** (it starts **Off**) and the clock plays your face, then a screen for each session at work, then
+your face again. It works with every face. Each screen shows the
 session's name, how many of its tasks are done, the one in progress and what is left, in the **List** style (the
 whole checklist) or the **Mascot** style (Clawd, a dot per task, what it is doing and what is left). Preview them
 with `token-tv demo` (`demo-sessions-*.png`, sample data).
@@ -118,10 +119,12 @@ build), counts as stopped: a red `STOPPED` band with how long ago, first in the 
 instead of six, for up to two hours. A finished one says `DONE` for ten minutes. Three sessions at most; the face
 alone when there are none. Times move in ten-minute steps, so time passing alone sends the clock nothing.
 
-TokenTV reads the task lists from each session's own history, `<home>/projects/*/*.jsonl` in the home folder of
-every Claude account in the config (`~/.claude` by default): only those files, only to draw the picture, written
-nowhere else. Sessions in the cloud are not on this computer and do not show. It is off until you tick it, and the
-agent moments and one-off scenes keep their loop to themselves.
+TokenTV reads the task lists from each session's own history, `<home>/projects/*/*.jsonl` in the default Claude home
+(`$CLAUDE_CONFIG_DIR`, else `~/.claude`) and in the home folder of every Claude account in the config: only those
+files, only to draw the picture, written nowhere else. A dashboard opened to the network (`--host`) previews the face
+without them. Sessions in the cloud are not on this computer and do not show. Text in a script the clock's font does
+not have shows as `?`. Agent moments of their own (a wait, a bow, a pet) and one-off scenes keep their loop to
+themselves.
 </details>
 
 ## Make it yours

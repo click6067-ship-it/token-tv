@@ -130,6 +130,11 @@ class ParseTranscriptTests(unittest.TestCase):
         log = parse_transcript(write_log(self.d, 's.jsonl', [assistant(stop='end_turn')[0]]))
         self.assertEqual((log.tasks, log.title), ((), None))
 
+    def test_a_file_that_breaks_the_reader_gives_none(self):
+        path = write_log(self.d, 's.jsonl', [plan(items=items(('A', 'pending')))])
+        with mock.patch.object(sessions._Plan, 'apply', side_effect=RecursionError('nested too deep')):
+            self.assertIsNone(parse_transcript(path))
+
     def test_unreadable_file_gives_none(self):
         self.assertIsNone(parse_transcript(self.d / 'missing.jsonl'))
 
@@ -170,16 +175,29 @@ class ClassifyTests(unittest.TestCase):
         chosen = select([session('d1', 'done', 1), session('w2', 'working', 2), session('d3', 'done', 3)], limit=5)
         self.assertEqual([s.key for s in chosen], ['w2', 'd3', 'd1'])
 
+    def test_working_sessions_keep_their_place_when_the_latest_one_changes(self):
+        a, b = session('alpha', 'working', 900), session('beta', 'working', 800)
+        later_b = session('beta', 'working', 950)
+        self.assertEqual([s.key for s in select([a, b])], [s.key for s in select([a, later_b])])
+        crowd = [session(k, 'working', at) for k, at in (('a', 1), ('b', 2), ('c', 3), ('d', 4))]
+        self.assertEqual([s.key for s in select(crowd)], ['b', 'c', 'd'])  # the 3 latest, shown in a fixed order
+
     def test_elapsed_label_steps(self):
         self.assertEqual([elapsed_label(s) for s in (0, 599, 600, 1199, 3000, 3599, 3600, 7199, 7200, 99999)],
                          ['<10m', '<10m', '10m', '10m', '50m', '50m', '1h', '1h', '2h', '2h'])
 
     def test_homes_from_config(self):
+        default = Path('~/.claude').expanduser()
         config = {'accounts': [{'provider': 'claude', 'source_home': '~/a'}, {'provider': 'claude', 'source_home': '~/a'},
                                {'provider': 'codex', 'source_home': '~/.codex'}]}
-        self.assertEqual(homes_from_config(config), [Path('~/a').expanduser()])
-        self.assertEqual(homes_from_config({'accounts': [{'provider': 'codex'}]}), [Path('~/.claude').expanduser()])
-        self.assertEqual(homes_from_config({}), [Path('~/.claude').expanduser()])
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('CLAUDE_CONFIG_DIR', None)
+            # an isolated TokenTV login reads usage only: everyday sessions stay in the default home, read too
+            self.assertEqual(homes_from_config(config), [default, Path('~/a').expanduser()])
+            self.assertEqual(homes_from_config({'accounts': [{'provider': 'codex'}]}), [default])
+            self.assertEqual(homes_from_config({}), [default])
+        with mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': '~/elsewhere'}):
+            self.assertEqual(homes_from_config({}), [Path('~/elsewhere').expanduser()])
 
 
 class ReaderTests(unittest.TestCase):
