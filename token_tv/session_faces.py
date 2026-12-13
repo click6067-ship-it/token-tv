@@ -23,8 +23,9 @@ ACCENT = BRAND['claude'][0]
 CURRENT = '#ffb38f'
 ALERT = '#e5484d'
 TRACK = '#262a31'
-BAND = 16  # height of the STOPPED band
-FOOT = 222  # baseline row of the footer
+BAND = 20  # height of the STOPPED band
+FOOT = 216  # top of the footer's line
+# Sizes chosen on the real clock: about 3 cm across, read from across a desk. Smaller text could not be read there.
 
 
 def _text(size):
@@ -80,13 +81,13 @@ def _top(cv, session, now):
     if session.state != 'stopped':
         return 0
     cv.draw.rectangle((0, 0, 239, BAND - 1), fill=ALERT)
-    cv.text((120, 4), 'STOPPED ' + elapsed_label(now - session.last_activity), _pixel(8), '#ffffff', anchor='ma')
+    cv.text((120, 5), 'STOPPED ' + elapsed_label(now - session.last_activity), _pixel(10), '#ffffff', anchor='ma')
     return BAND
 
 
 def _footer(cv, session, position, total, now):
-    cv.text((8, FOOT), elapsed_label(now - session.last_activity) + ' ago', _text(16), DIM)
-    cv.text((232, FOOT), f'{position}/{total}', _text(16), DIM, anchor='ra')
+    cv.text((8, FOOT), elapsed_label(now - session.last_activity) + ' ago', _text(22), DIM)
+    cv.text((232, FOOT), f'{position}/{total}', _text(22), DIM, anchor='ra')
 
 
 def _cells(cv, box, done, total):
@@ -100,22 +101,22 @@ def _cells(cv, box, done, total):
 
 
 def _icon(draw, x, y, status):
-    """A 9x9 status mark at (x, y): a tick when done, a play mark in progress, an empty box when left."""
+    """A 12x12 status mark at (x, y): a tick when done, a play mark in progress, an empty box when left."""
     if status == 'completed':
-        draw.line((x, y + 5, x + 3, y + 8, x + 9, y + 1), fill=DIM, width=2)
+        draw.line((x, y + 6, x + 4, y + 11, x + 12, y + 1), fill=DIM, width=3)
     elif status == 'in_progress':
-        draw.polygon(((x, y), (x + 8, y + 4), (x, y + 9)), fill=ACCENT)
+        draw.polygon(((x, y), (x + 11, y + 6), (x, y + 12)), fill=ACCENT)
     else:
-        draw.rectangle((x, y, x + 8, y + 8), outline=INK, width=1)
+        draw.rectangle((x, y, x + 11, y + 11), outline=INK, width=2)
 
 
 def _window(count, current, rows):
-    """(start, end, hidden after) of the tasks shown in `rows` rows: the two done before the current one, the
+    """(start, end, hidden after) of the tasks shown in `rows` rows: the last one done before the current one, the
     current one and those after it; a row goes to '+N' when some after do not fit."""
     if count <= rows:
         return 0, count, 0
     current = count - 1 if current is None else current
-    start = max(0, current - 2)
+    start = max(0, current - 1)
     end = min(count, start + rows)
     start = max(0, end - rows)
     if end < count:
@@ -127,33 +128,33 @@ def _render_list(session, position, total, now):
     cv = Canvas(BACKGROUND)
     y = _top(cv, session, now)
     done, count = _counts(session)
-    cv.draw.rectangle((0, y, 239, y + 25), fill='#1f1512')
-    cv.draw.line((0, y + 25, 239, y + 25), fill='#5c3a2e')
+    cv.draw.rectangle((0, y, 239, y + 31), fill='#1f1512')
+    cv.draw.line((0, y + 31, 239, y + 31), fill='#5c3a2e')
     corner = 'DONE' if session.state == 'done' else f'{done}/{count}'
-    corner_w = cv.draw.textlength(corner, font=_pixel(10))
-    cv.text((232, y + 8), corner, _pixel(10), ACCENT, anchor='ra')
-    cv.text((8, y + 3), _fit(cv.draw, session.title, _text(20), 224 - corner_w - 8), _text(20), INK)
-    _cells(cv, (8, y + 31, 231, y + 36), done, count)
-    top, pitch = y + 42, 22
-    rows = max(1, (FOOT - 2 - top) // pitch)
+    corner_w = cv.draw.textlength(corner, font=_pixel(13))
+    cv.text((233, y + 9), corner, _pixel(13), ACCENT, anchor='ra')
+    cv.text((7, y + 2), _fit(cv.draw, session.title, _text(28), 226 - corner_w - 8), _text(28), INK)
+    _cells(cv, (7, y + 37, 232, y + 43), done, count)
+    top, pitch = y + 49, 33
+    rows = max(1, (FOOT - top) // pitch)
     start, end, hidden = _window(count, _current(session), rows)
     for row, task in enumerate(session.tasks[start:end]):
         line = top + row * pitch
-        _icon(cv.draw, 9, line + 6, task.status)
+        _icon(cv.draw, 8, line + 9, task.status)
         colour = DIM if task.status == 'completed' else CURRENT if task.status == 'in_progress' else INK
-        cv.text((24, line), _fit(cv.draw, task.title, _text(19), 208), _text(19), colour)
+        cv.text((27, line), _fit(cv.draw, task.title, _text(30), 207), _text(30), colour)
     if hidden:
-        cv.text((24, top + (end - start) * pitch), f'+{hidden} more', _text(19), DIM)
+        cv.text((27, top + (end - start) * pitch), f'+{hidden} more', _text(30), DIM)
     _footer(cv, session, position, total, now)
     return cv.finish()
 
 
 def _dots(draw, x, y, tasks, width):
     """A dot per task: full when done, half in progress, empty when left; a count when they would not fit."""
-    if len(tasks) * 12 > width:
+    if len(tasks) * 15 > width:
         return False
     for n, task in enumerate(tasks):
-        box = (x + n * 12, y, x + n * 12 + 8, y + 8)
+        box = (x + n * 15, y, x + n * 15 + 11, y + 11)
         if task.status == 'completed':
             draw.ellipse(box, fill=ACCENT)
         else:
@@ -167,33 +168,35 @@ def _render_mascot(session, position, total, now):
     cv = Canvas(BACKGROUND)
     y = _top(cv, session, now)
     done, count = _counts(session)
-    place_bot(cv.ink, bot_sprite('claude', 52, 40), (10, y + 8, 52, 40))
-    title = _wrap(cv.draw, session.title, _text(18), 158, 2)
+    place_bot(cv.ink, bot_sprite('claude', 56, 44), (6, y + 6, 56, 44))
+    title = _wrap(cv.draw, session.title, _text(24), 166, 2)
     for n, line in enumerate(title):
-        cv.text((72, y + 6 + n * 16), line, _text(18), INK)
-    if not _dots(cv.draw, 72, y + 42, session.tasks, 160):
-        cv.text((72, y + 38), f'{done}/{count} done', _text(18), ACCENT)
-    box_top = y + 58
-    cv.draw.rounded_rectangle((10, box_top, 229, box_top + 58), radius=5, fill='#15161b', outline='#33363d')
+        cv.text((68, y + 2 + n * 20), line, _text(24), INK)
+    if not _dots(cv.draw, 68, y + 50, session.tasks, 166):
+        cv.text((68, y + 45), f'{done}/{count} done', _text(24), ACCENT)
+    box_top = y + 68
     current = _current(session)
     if current is None:
         label, text = 'DONE', f'All {count} tasks done'
     else:
         label = 'DOING' if session.tasks[current].status == 'in_progress' else 'NEXT'
         text = session.tasks[current].title
-    cv.text((18, box_top + 7), label, _pixel(7), ACCENT)
-    for n, line in enumerate(_wrap(cv.draw, text, _text(22), 202, 2)):
-        cv.text((18, box_top + 16 + n * 19), line, _text(22), CURRENT)
+    lines = _wrap(cv.draw, text, _text(30), 216, 2)
+    box_bottom = box_top + 24 + 25 * len(lines)
+    cv.draw.rounded_rectangle((5, box_top, 234, box_bottom), radius=5, fill='#15161b', outline='#33363d')
+    cv.text((13, box_top + 7), label, _pixel(10), ACCENT)
+    for n, line in enumerate(lines):
+        cv.text((13, box_top + 19 + n * 25), line, _text(30), CURRENT)
     left = [t for n, t in enumerate(session.tasks) if t.status != 'completed' and n != current]
     if left:
-        top = box_top + 66
-        cv.text((12, top), 'LEFT', _pixel(7), DIM)
-        rows = max(0, (FOOT - 4 - (top + 11)) // 17)
-        shown = left if len(left) <= rows else left[:max(0, rows - 1)]
+        top = box_bottom + 7
+        cv.text((8, top), 'LEFT', _pixel(10), DIM)
+        rows = max(0, (FOOT - (top + 13)) // 24)
+        shown = left if len(left) <= rows else left[:max(1, rows - 1)][:rows]
         for n, task in enumerate(shown):
-            cv.text((12, top + 11 + n * 17), _fit(cv.draw, '· ' + task.title, _text(17), 216), _text(17), '#9aa4b1')
-        if len(shown) < len(left) and rows:
-            cv.text((12, top + 11 + len(shown) * 17), f'+{len(left) - len(shown)} more', _text(17), DIM)
+            cv.text((8, top + 12 + n * 24), _fit(cv.draw, '· ' + task.title, _text(26), 224), _text(26), '#b3bcc7')
+        if len(shown) < len(left) and rows >= 2:
+            cv.text((8, top + 12 + len(shown) * 24), f'+{len(left) - len(shown)} more', _text(26), DIM)
     _footer(cv, session, position, total, now)
     return cv.finish()
 

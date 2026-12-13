@@ -101,6 +101,29 @@ with one window shows only that row; one with no reading says why (LOGIN, NO DAT
 Like the other still faces it shows no agent moments: those are Arcade's.
 </details>
 
+<details>
+<summary><b>Working sessions on the clock</b></summary>
+
+<br>
+
+For Claude Code sessions you leave working on their own: tick **Show working sessions** under **Clock display**
+and the clock plays your face, then a screen for each session at work, then your face again. Each screen shows the
+session's name, how many of its tasks are done, the one in progress and what is left, in the **List** style (the
+whole checklist) or the **Mascot** style (Clawd, a dot per task, what it is doing and what is left). Preview them
+with `token-tv demo` (`demo-sessions-*.png`, sample data).
+
+A session gets a screen while it has a task list with tasks left and did something in the last ten minutes. One with
+tasks left whose turn ended, or that has said nothing for ten minutes (waiting at a permission prompt, say, or a long
+build), counts as stopped: a red `STOPPED` band with how long ago, first in the loop and ten seconds on screen
+instead of six, for up to two hours. A finished one says `DONE` for ten minutes. Three sessions at most; the face
+alone when there are none. Times move in ten-minute steps, so time passing alone sends the clock nothing.
+
+TokenTV reads the task lists from each session's own history, `<home>/projects/*/*.jsonl` in the home folder of
+every Claude account in the config (`~/.claude` by default): only those files, only to draw the picture, written
+nowhere else. Sessions in the cloud are not on this computer and do not show. It is off until you tick it, and the
+agent moments and one-off scenes keep their loop to themselves.
+</details>
+
 ## Make it yours
 
 **Start with a working face.** No clock, login or fork needed: run the
