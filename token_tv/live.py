@@ -37,7 +37,7 @@ from token_tv.private_files import open_private, private_dir, write_private
 from token_tv.update import UpdateNotice
 from token_tv.web_assets import HTML, ASSETS, asset
 from token_tv.sources import load_config
-from token_tv.session_faces import SESSION_STYLES, session_loop
+from token_tv.session_faces import SESSION_STYLES, render_session, session_loop
 from token_tv.sessions import SessionReader, homes_from_config
 from token_tv.state import ACTIVE_SECONDS, MIN_FETCH_SECONDS, UsageStore
 
@@ -378,13 +378,15 @@ class DisplayPreferences:
         self.reader = SessionReader(homes_from_config(config))  # read only while the session screens are on
         self.reading = threading.Lock()
         self.held = None  # the screen a key holds on the clock: {'screen', 'key', 'title'}; kept in memory only
+        self.hold_count = 0  # moves with every change of what is held: a picture waiting for its loop's end redraws
         self.on_hold = lambda: self.changed.set('show')  # main() also wakes a wait for a loop's end
 
     def snapshot(self):
         with self.lock:
             return {'style': self.style, 'applied_style': self.applied_style,
                     'status': self.status, 'styles': list(STYLES), 'problem': self.trouble,
-                    'sessions': dict(self.sessions), 'session_styles': list(SESSION_STYLES)}
+                    'sessions': dict(self.sessions), 'session_styles': list(SESSION_STYLES),
+                    'held': None if self.held is None else {'screen': self.held['screen'], 'title': self.held['title']}}
 
     def set_sessions(self, enabled, style):
         """Show the Claude Code sessions at work after the usual face (`enabled`), each in `style`; saved."""
@@ -398,6 +400,7 @@ class DisplayPreferences:
             self.sessions = choice
             if not enabled and self.held and self.held['screen'] >= 2:
                 self.held = None  # no session screens: a held session lets go
+                self.hold_count += 1
         self.changed.set()
 
     def hold_screen(self, screen, now):
@@ -420,6 +423,7 @@ class DisplayPreferences:
             held = {'screen': 1, 'key': None, 'title': None} if screen == 1 else None
         with self.lock:
             self.held = held
+            self.hold_count += 1
         self.on_hold()
 
     def held_view(self, now):
@@ -440,6 +444,7 @@ class DisplayPreferences:
             with self.lock:
                 if self.held is held:
                     self.held = None
+                    self.hold_count += 1
             return None
         return ('session', session, held['screen'])
 
@@ -716,7 +721,8 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             path = url.path
             snapshot = store.snapshot()
             display = preferences.snapshot() if preferences else {'style': 'pixel', 'status': 'preview_only', 'styles': list(STYLES)}
-            display['held'] = preferences.held_payload(local_only) if preferences else None
+            if not local_only and display.get('held'):  # open to the network: the held screen's number only
+                display['held'] = {'screen': display['held']['screen']}
             snapshot['display'] = display
             content_type = "application/json; charset=utf-8"
             if path == "/":
@@ -1123,13 +1129,14 @@ def main(argv=None, ready=None):
     # the first of them: as the loop the clock plays then ends (moments.CLOCK), or None.
     failed = {'break': 0, 'again': None}
     kick = threading.Event()  # set when the moments change, and to stop: a wait for a loop's end looks again
+    preferences.on_hold = lambda: (kick.set(), preferences.changed.set('show'))  # a key: at once, not at the loop's end
     agents = moments.Moments({account.get('provider') for account in config['accounts']},
                              wake=lambda: (kick.set(), preferences.changed.set('moment')), active=ACTIVE_SECONDS)
 
     def version():
         """What a picture waiting for its loop's end was drawn from: the moments due, the readings in and Arcade's
         season (x8: one drawn as a season begins or ends is drawn again with the new date's props)."""
-        return agents.count, readings['count'], season_at(time.time())
+        return agents.count, readings['count'], season_at(time.time()), preferences.hold_count
 
     def follow_clock():
         """The clock to drive: the address in the config, read again each minute (`start` finding the clock, or
@@ -1250,8 +1257,25 @@ def main(argv=None, ready=None):
 
     def session_screens(what):
         """The sessions at work, to go after the usual face (with or without a ghost, the back turned or the thinking
-        word: moments.urgent's 'state'); a moment of its own (a wait, a bow, a pet) keeps its loop to itself."""
+        word: moments.urgent's 'state'); a moment of its own (a wait, a bow, a pet) keeps its loop to itself, and a
+        face held by a key goes alone."""
+        if preferences.held_view(time.time()) == ('face',):
+            return ()
         return preferences.screens(time.time()) if what is None or what[0] == 'state' else ()
+
+    def holding_session():
+        """The session a key holds on the clock now, as (Session, its screen), or None."""
+        held = preferences.held_view(time.time())
+        return held[1:] if held and held[0] == 'session' else None
+
+    def held_picture(session, screen):
+        """(image, file name, digest) of the held session's screen: one still picture, HOLD in its corner."""
+        drawn = render_session(session, preferences.snapshot()['sessions']['style'], screen, screen, time.time(),
+                               held=True)
+        buffer = io.BytesIO()
+        drawn.save(buffer, format='JPEG', quality=92, subsampling=0)
+        image = buffer.getvalue()
+        return image, FILES[0], hashlib.sha256(image).hexdigest()
 
     def picture(snapshot, style, egg=None, sessions=()):
         """(image, its file name, digest, when its pace ticks stand) for `snapshot` on `style`, with a screen for
@@ -1270,7 +1294,7 @@ def main(argv=None, ready=None):
         image = drawn(at)
         return image, FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest(), at
 
-    def cycle(refresh=True, egg=None, came=None):
+    def cycle(refresh=True, egg=None, came=None, at_once=False):
         """Read (if `refresh`: `--once`; a running TokenTV reads in read_usage), draw and upload; True once the
         clock has the picture. A new picture for a looping face lands as the one on the clock finishes its loop, so
         the animation never jumps back mid-move; a one-off's first picture too. On Arcade the picture carries the
@@ -1305,11 +1329,18 @@ def main(argv=None, ready=None):
                         egg = None if style == 'arcade' and moments.urgent(agents.wanted()[0]) else quiet_loop
                     elif entry and style == 'arcade' and moments.urgent(agents.wanted()[0]):  # it came meanwhile: first
                         return None
-                    follows = style == 'arcade' and egg is None  # a one-off takes the whole loop: no moment in it
-                    what, since, mark = agents.wanted() if follows else (None, None, None)
-                    drawn = moments.overlay(snapshot, what, mark)
-                    screens = session_screens(what) if egg is None else ()
-                    image, name, digest, paced = picture(drawn, style, egg, screens)
+                    held = holding_session()
+                    if held:  # a key holds a session: its screen alone, no moment, no one-off
+                        egg = quiet_loop = None
+                        follows, (what, since, mark) = False, (None, None, None)
+                        drawn = snapshot
+                        (image, name, digest), paced = held_picture(*held), pace['at']
+                    else:
+                        follows = style == 'arcade' and egg is None  # a one-off takes the whole loop: no moment in it
+                        what, since, mark = agents.wanted() if follows else (None, None, None)
+                        drawn = moments.overlay(snapshot, what, mark)
+                        screens = session_screens(what) if egg is None else ()
+                        image, name, digest, paced = picture(drawn, style, egg, screens)
                     readable = said(drawn, what)
                     if (name, digest) == last_upload:  # identical frames are not rewritten to flash
                         displayed['what'] = what
@@ -1320,7 +1351,7 @@ def main(argv=None, ready=None):
                     # The clock plays and answers on one core: while it takes a picture the animation holds. So
                     # the send and the switch go together as the loop ends: the loop plays out whole, holds a
                     # moment, and the new one starts. A one-off's event or a box's cut-in waits for it too.
-                    due = switch_at(shown, came, moments.CLOCK.now())
+                    due = None if at_once else switch_at(shown, came, moments.CLOCK.now())  # a key: at once
                     if follows and due is not None and what != displayed['what']:  # as sync_moments would show it
                         due = min(due, switch_at(shown, since, moments.CLOCK.now()))
                     if due is not None and not hold(due, seen, what, follows):
@@ -1404,7 +1435,7 @@ def main(argv=None, ready=None):
         break stays due: one the clock fails to take goes once more as the loop it then plays ends, and after that
         with the clock's next picture. Nothing of it is written anywhere."""
         for _ in range(25):  # a storm of moments still ends in a picture
-            if stopping.is_set():
+            if stopping.is_set() or holding_session():  # a held session: the moments wait for 0
                 return
             seen = version()
             what, since, mark = agents.wanted()
@@ -1558,7 +1589,7 @@ def main(argv=None, ready=None):
                             streaks[key] = 1  # history out of reach: the event still plays
                     pending.append(f"{kind}@{key}")
                 # An agent's moment comes first: no one-off starts while one is due or on the clock.
-                busy = moment_on()
+                busy = moment_on() or holding_session() is not None  # a held session: one-offs wait for 0
                 try:
                     egg = (pending.pop(0) if pending else locks.pick(snap)) if arcade_on and not busy else None
                 except (OSError, ValueError):
@@ -1572,12 +1603,12 @@ def main(argv=None, ready=None):
                 pending.insert(0, egg)  # an agent's moment came first: the event waits its turn again
             if not went and (new_reading or why - {'moment'}):  # a moment alone is sync_moments' to show
                 try:
-                    cycle(False, came=came)
+                    cycle(False, came=came, at_once='show' in why)
                 except Exception:
                     # Never serialize exception text, which may include auth material.
                     print("TokenTV poll failed; retained previous snapshot.", flush=True)
             # Asked for from the collection book: played now, or once an agent's moment is off the clock.
-            while device and replays and not moment_on():
+            while device and replays and not moment_on() and not holding_session():
                 check = replays.pop(0)
                 egg = locks.replay(check)
                 if egg and play(egg, mark=False) is None:
@@ -1586,7 +1617,7 @@ def main(argv=None, ready=None):
                 sync_moments()
             except Exception:
                 print("TokenTV moment skipped.", flush=True)
-            if device and replays and not moment_on():
+            if device and replays and not moment_on() and not holding_session():
                 continue  # a replay waited for a moment that is over now
             due = agents.next_change()  # a wait grows more insistent, or is let go, on time without a poll
             # and for the next reading, unless one is still under way (that one says when it is in)

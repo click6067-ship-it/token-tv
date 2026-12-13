@@ -10,7 +10,9 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from helpers import temp_dir
+from test_moments import Rig
 from test_session_screens import ACCOUNT, own_claude_home
+from token_tv.arcade import gif_delays
 from token_tv import live
 from token_tv.live import DisplayPreferences, NoScreen, from_this_computer, handler
 from token_tv.state import UsageStore
@@ -152,6 +154,97 @@ class ShowEndpointTests(unittest.TestCase):
         root = self.serve(local_only=False, names=['clockbox'])
         with urlopen(root + '/display') as response:
             self.assertEqual(json.load(response)['held'], {'screen': 2})
+
+
+class ClockHoldTests(unittest.TestCase):
+    """live.main on the fake clocks of test_moments: two working sessions in a temporary Claude home."""
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        patcher = mock.patch.object(live, 'homes_from_config', return_value=[self.home])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        now = time.time()
+        write_session(self.home, 'a', 'Alpha', now - 30)
+        write_session(self.home, 'b', 'Beta', now - 20)
+
+    def post(self, rig, path, body):
+        import http.client
+        conn = http.client.HTTPConnection('127.0.0.1', rig.port, timeout=5)
+        conn.request('POST', path, json.dumps(body), {'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        return response.status, json.loads(response.read() or b'null')
+
+    def on_clock(self, rig):
+        """The bytes of the picture the fake Ultra shows now: the file its last /set?img= chose."""
+        from urllib.parse import parse_qs, unquote, urlparse
+        chosen = [path for _, method, path in rig.log if method == 'GET' and path.startswith('/set?img=')]
+        name = unquote(parse_qs(urlparse(chosen[-1]).query)['img'][0]).rsplit('/', 1)[-1]
+        return rig.album['files'][name]
+
+    def rig(self):
+        rig = Rig(self, model='ultra')
+        self.assertEqual(self.post(rig, '/display/sessions', {'enabled': True, 'style': 'list'})[0], 200)
+        rig.clock.settle()
+        rig.clock.advance(3 * rig.loop(rig.showing()[0]))
+        rig.clock.settle()
+        self.assertIn(6000, gif_delays(rig.showing()[0]))  # the loop with the sessions is on the clock
+        return rig
+
+    def test_holding_a_session_goes_at_once(self):
+        rig = self.rig()
+        loop_ends = rig.end_of_loop()
+        rig.clock.advance(1)  # somewhere in the loop
+        asked = rig.clock.now()
+        self.assertEqual(self.post(rig, '/display/show', {'screen': 3})[0], 200)
+        rig.clock.settle()
+        image = self.on_clock(rig)
+        self.assertEqual(image[:3], b'\xff\xd8\xff')  # one still screen
+        self.assertLess(rig.uploads()[-1], loop_ends)  # not held back till the loop's end
+        self.assertGreaterEqual(rig.uploads()[-1], asked)
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(image)) as held:
+            corner = held.convert('RGB').crop((180, 216, 240, 240))
+            self.assertTrue(any(p[0] > 180 and 90 < p[1] < 150 for p in corner.getdata()))  # HOLD, in the accent colour
+
+    def test_zero_brings_back_the_loop(self):
+        rig = self.rig()
+        self.post(rig, '/display/show', {'screen': 2})
+        rig.clock.settle()
+        self.post(rig, '/display/show', {'screen': 0})
+        rig.clock.settle()
+        self.assertIn(6000, gif_delays(rig.showing()[0]))
+
+    def test_moments_wait_while_a_session_is_held(self):
+        rig = self.rig()
+        self.post(rig, '/display/show', {'screen': 2})
+        rig.clock.settle()
+        sent = len(rig.uploads())
+        rig.say('claude.ask')
+        rig.clock.advance(60)
+        rig.clock.settle()
+        self.assertEqual(len(rig.uploads()), sent)  # the held screen stays
+        self.post(rig, '/display/show', {'screen': 0})
+        rig.clock.settle()
+        rig.clock.advance(3 * rig.loop(rig.showing()[0]))
+        rig.clock.settle()
+        self.assertLess(max(gif_delays(rig.showing()[0])), 6000)  # the wait shows now, with no session screens
+
+    def test_keys_in_a_row_end_on_the_last(self):
+        rig = self.rig()
+        for screen in (2, 3, 2):
+            self.post(rig, '/display/show', {'screen': screen})
+        rig.clock.settle()
+        self.assertEqual(self.on_clock(rig)[:3], b'\xff\xd8\xff')
+        status, body = self.post(rig, '/display/show', {'screen': 2})  # the same again: still screen 2
+        self.assertEqual(body['held']['title'], 'Alpha')
+
+    def test_holding_the_face_keeps_it_alone(self):
+        rig = self.rig()
+        self.post(rig, '/display/show', {'screen': 1})
+        rig.clock.settle()
+        self.assertNotIn(6000, gif_delays(rig.showing()[0]))
 
 
 if __name__ == '__main__':
