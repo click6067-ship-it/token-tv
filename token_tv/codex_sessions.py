@@ -1,0 +1,195 @@
+"""Codex sessions at work, for the session screens: read from each session's own history, a little at a time.
+
+Codex writes every session to <codex home>/sessions/YYYY/MM/DD/rollout-*.jsonl, one JSON object a line, and grows it
+as it works (some reach tens of megabytes). TokenTV only reads those files and the titles in session_index.jsonl, to
+draw a picture for the clock; it reads nothing else in the Codex home (never auth.json or config.toml). Codex keeps no
+checklist, so its screen shows what it is doing: the last few commands, files, tools and messages.
+"""
+import json
+import os
+import re
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from token_tv.sessions import DONE_KEEP, IDLE_STOP, STOPPED_KEEP, Session
+
+ACTIONS_KEPT = 4
+TEXT_KEPT = 200  # characters of a command or a message kept: the screen shows one cut line of it
+
+
+def codex_homes(config):
+    """The Codex home ($CODEX_HOME, else ~/.codex) and the home of every Codex account in the config."""
+    homes = [Path(os.environ.get('CODEX_HOME') or '~/.codex').expanduser()]
+    for account in config.get('accounts') or []:
+        if isinstance(account, dict) and account.get('provider') == 'codex' and account.get('source_home'):
+            home = Path(str(account['source_home'])).expanduser()
+            if home not in homes:
+                homes.append(home)
+    return homes
+
+
+def codex_titles(home):
+    """Each Codex thread's name by its id, from <home>/session_index.jsonl (the last line of an id wins); {} if none."""
+    titles = {}
+    try:
+        lines = (Path(home) / 'session_index.jsonl').read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return titles
+    for text in lines:
+        try:
+            entry = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get('id') and entry.get('thread_name'):
+            titles[str(entry['id'])] = str(entry['thread_name'])
+    return titles
+
+
+@dataclass
+class CodexLog:
+    """What one Codex history says so far, and how much of the file has been read (`offset`, in bytes)."""
+    path: str = ''
+    offset: int = 0
+    session_id: str = ''
+    project: str = ''
+    meta_seen: bool = False
+    skip: bool = False  # a subagent of Codex's own, or a Codex session Claude Code started
+    turned: bool = False
+    turn_open: bool = False
+    turn_error: str | None = None
+    asked: int = 0  # line number of the last question to the user, 0 for none
+    answered: int = 0  # line number of the last user message
+    lines: int = 0
+    last_activity: float | None = None
+    actions: deque = field(default_factory=lambda: deque(maxlen=ACTIONS_KEPT))
+    turn_commands: int = 0
+    turn_files: int = 0
+
+
+def _when(text):
+    try:
+        return datetime.fromisoformat(str(text).replace('Z', '+00:00')).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _flat(text):
+    return ' '.join(str(text).split())[:TEXT_KEPT]
+
+
+def _message(content):
+    if isinstance(content, str):
+        return _flat(content)
+    if isinstance(content, list):
+        return _flat(' '.join(str(part.get('text', '')) for part in content if isinstance(part, dict)))
+    return ''
+
+
+def _file_name(path):
+    return re.split(r'[\\/]', str(path).rstrip('\\/'))[-1]
+
+
+def _take(log, entry):
+    """Fold one history line into `log`."""
+    log.lines += 1
+    kind, payload = entry.get('type'), entry.get('payload')
+    payload = payload if isinstance(payload, dict) else {}
+    if kind == 'session_meta':
+        if not log.meta_seen:  # a subagent's file holds its parent's session_meta second: the first is its own
+            log.meta_seen = True
+            log.session_id = str(payload.get('id', ''))
+            log.project = _file_name(payload.get('cwd') or '') or 'Codex'
+            log.skip = 'subagent' in json.dumps(payload.get('source')) or payload.get('originator') == 'Claude Code'
+        return
+    if kind not in ('event_msg', 'response_item'):
+        return
+    when = _when(entry.get('timestamp'))
+    if when is not None:
+        log.last_activity = when if log.last_activity is None else max(log.last_activity, when)
+    if kind == 'response_item':
+        if str(payload.get('name', '')).startswith('request_user_input'):
+            log.asked = log.lines
+        return
+    event = payload.get('type')
+    if event == 'task_started':
+        log.turned, log.turn_open, log.turn_error = True, True, None
+        log.turn_commands = log.turn_files = 0
+    elif event in ('task_complete', 'turn_aborted'):
+        log.turn_open = False
+        error = payload.get('error')
+        if event == 'task_complete' and error:
+            log.turn_error = _flat(error.get('message') if isinstance(error, dict) else error) or 'error'
+    elif event == 'item_completed':
+        item = payload.get('item') if isinstance(payload.get('item'), dict) else {}
+        what = item.get('type')
+        if what == 'CommandExecution':
+            command = item.get('command')
+            text = command[-1] if isinstance(command, list) and command else command
+            log.actions.append(('command', _flat(text or '')))
+            log.turn_commands += 1
+        elif what == 'FileChange':
+            changes = item.get('changes')
+            paths = list(changes) if isinstance(changes, dict) else []
+            if paths:
+                log.actions.append(('file', _file_name(paths[0]) + (f' +{len(paths) - 1}' if len(paths) > 1 else '')))
+                log.turn_files += len(paths)
+        elif what == 'McpToolCall':
+            log.actions.append(('tool', f"{item.get('server', '')}.{item.get('tool', '')}".strip('.')))
+        elif what == 'AgentMessage':
+            text = _message(item.get('content'))
+            if text:
+                log.actions.append(('message', text))
+        elif what == 'UserMessage':
+            log.answered = log.lines
+
+
+def read_codex(log, path):
+    """`log` with the lines Codex added to `path` since the last read. Only whole lines count: one being written now
+    is read next time. A file that shrank (rewritten) is read again from the start."""
+    path = Path(path)
+    if log.path != str(path):
+        log = CodexLog(path=str(path))
+    try:
+        with path.open('rb') as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() < log.offset:
+                log = CodexLog(path=str(path))
+            handle.seek(log.offset)
+            data = handle.read()
+    except OSError:
+        return log
+    end = data.rfind(b'\n')
+    if end < 0:
+        return log
+    for raw in data[:end].split(b'\n'):
+        try:
+            entry = json.loads(raw.decode('utf-8', errors='replace'))
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            _take(log, entry)
+    log.offset += end + 1
+    return log
+
+
+def classify_codex(log, title, now):
+    """The Codex session worth a screen that `log` is at `now`, or None (a subagent, no turn yet, or quiet too long).
+    Stopped: a turn that closed with a question unanswered or on an error, or an open turn quiet too long. Working: an
+    open turn with news, a question pending or not (Codex goes on while it asks). Done: a turn that closed cleanly."""
+    if log.skip or not log.meta_seen or not log.turned or log.last_activity is None:
+        return None
+    quiet = now - log.last_activity
+    waiting = log.asked > log.answered
+    if log.turn_open:
+        state = 'working' if quiet <= IDLE_STOP else 'stopped' if quiet <= STOPPED_KEEP else None
+    elif waiting or log.turn_error:
+        state = 'stopped' if quiet <= STOPPED_KEEP else None
+    else:
+        state = 'done' if quiet <= DONE_KEEP else None
+    if state is None:
+        return None
+    return Session(key=log.path, title=title or log.project, tasks=(), state=state, last_activity=log.last_activity,
+                   kind='codex', project=log.project, actions=tuple(log.actions), turn_commands=log.turn_commands,
+                   turn_files=log.turn_files, waiting=waiting, error=None if log.turn_open else log.turn_error)
