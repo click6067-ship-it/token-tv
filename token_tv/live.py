@@ -339,6 +339,13 @@ def with_sessions(image, sessions, style, now):
         return image
 
 
+class NoScreen(ValueError):
+    """A key for a screen the loop does not have now: the words say why, for the command and the dashboard."""
+
+
+MAX_SCREEN = 9
+
+
 def session_choice(value):
     """The saved session screens choice, or off in the List style when it is missing or not one TokenTV knows."""
     if (isinstance(value, dict) and set(value) == {'enabled', 'style'} and isinstance(value['enabled'], bool)
@@ -360,6 +367,8 @@ class DisplayPreferences:
         self.sessions = session_choice(config.get('session_screens'))
         self.reader = SessionReader(homes_from_config(config))  # read only while the session screens are on
         self.reading = threading.Lock()
+        self.held = None  # the screen a key holds on the clock: {'screen', 'key', 'title'}; kept in memory only
+        self.on_hold = lambda: self.changed.set('show')  # main() also wakes a wait for a loop's end
 
     def snapshot(self):
         with self.lock:
@@ -377,7 +386,60 @@ class DisplayPreferences:
             write_json(self.path, updated)
             self.config = updated
             self.sessions = choice
+            if not enabled and self.held and self.held['screen'] >= 2:
+                self.held = None  # no session screens: a held session lets go
         self.changed.set()
+
+    def hold_screen(self, screen, now):
+        """Hold screen `screen` on the clock: 0 lets go (the loop again, from the face), 1 the face, n >= 2 the session
+        in place n - 1 of the loop now, kept to that session from then on (by its history), wherever it goes."""
+        if isinstance(screen, bool) or not isinstance(screen, int) or not 0 <= screen <= MAX_SCREEN:
+            raise ValueError('Screens are 0 to 9')
+        if screen >= 2:
+            with self.lock:
+                enabled = self.sessions['enabled']
+            if not enabled:
+                raise NoScreen('No session screens: Working sessions is Off')
+            sessions = self.screens(now)
+            if screen - 2 >= len(sessions):
+                count = len(sessions)
+                raise NoScreen(f'No screen {screen}: the loop has the face and {count} session{"" if count == 1 else "s"}')
+            chosen = sessions[screen - 2]
+            held = {'screen': screen, 'key': chosen.key, 'title': chosen.title}
+        else:
+            held = {'screen': 1, 'key': None, 'title': None} if screen == 1 else None
+        with self.lock:
+            self.held = held
+        self.on_hold()
+
+    def held_view(self, now):
+        """What the clock holds now: None (the loop), ('face',), or ('session', its Session now, its screen). A held
+        session that is gone or worth no screen any more lets go."""
+        with self.lock:
+            held = self.held
+        if held is None:
+            return None
+        if held['screen'] == 1:
+            return ('face',)
+        with self.reading:
+            try:
+                session = self.reader.session(held['key'], now)
+            except Exception:  # noqa: BLE001 — a history that breaks the reader lets the hold go, never the face
+                session = None
+        if session is None:
+            with self.lock:
+                if self.held is held:
+                    self.held = None
+            return None
+        return ('session', session, held['screen'])
+
+    def held_payload(self, local):
+        """The held screen for the dashboard and the command: its number, and its session's title on this computer only."""
+        with self.lock:
+            held = self.held
+        if held is None:
+            return None
+        return {'screen': held['screen'], 'title': held['title']} if local else {'screen': held['screen']}
 
     def screens(self, now):
         """The sessions to show after the usual face now (none while the session screens are off), in loop order."""

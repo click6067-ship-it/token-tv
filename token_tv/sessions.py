@@ -225,6 +225,22 @@ class SessionReader:
         self.homes = [Path(h) for h in homes]
         self.seen = {}  # path -> ((size, mtime_ns), SessionLog)
 
+    def session(self, key, now):
+        """The session whose history is `key` as it stands at `now`, read from the cache when unchanged; None when the
+        file is gone or unreadable, or the session is worth no screen any more (classify)."""
+        path = Path(key)
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        mark = (stat.st_size, stat.st_mtime_ns)
+        cached = self.seen.get(str(path))
+        parsed = cached[1] if cached and cached[0] == mark else parse_transcript(path)
+        if parsed is None:
+            return None
+        self.seen[str(path)] = (mark, parsed)
+        return classify(parsed, now)
+
     def read(self, now):
         found, kept = [], {}
         for home in self.homes:
