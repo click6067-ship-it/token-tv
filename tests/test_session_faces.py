@@ -78,6 +78,30 @@ class RenderSessionTests(unittest.TestCase):
             render_session(session('working'), 'grid', 1, 1, NOW)
 
 
+class KeyNumberTests(unittest.TestCase):
+    def test_loop_screens_are_numbered_like_the_keys(self):
+        sessions = [session('stopped', key='a'), session('working', key='b')]
+        out = session_loop(render_page(snapshot(NOW), style='digital'), sessions, 'list', NOW)
+        with Image.open(BytesIO(out)) as loop:
+            frames = []
+            for n in range(loop.n_frames):
+                loop.seek(n)
+                frames.append(loop.convert('RGB'))
+        corner = lambda image: image.crop((150, 210, 240, 240)).tobytes()
+        far = lambda a, b: sum(abs(x - y) for x, y in zip(corner(a), corner(b)))
+        for frame, s, key in ((frames[1], sessions[0], 2), (frames[2], sessions[1], 3)):
+            keyed = render_session(s, 'list', key, 3, NOW)  # the footer's corner says key/3
+            counted = render_session(s, 'list', key - 1, 2, NOW)  # not the sessions-only count
+            self.assertLess(far(frame, keyed), far(frame, counted), key)
+
+    def test_held_screen_says_hold(self):
+        for style in SESSION_STYLES:
+            held = render_session(session('working'), style, 2, 3, NOW, held=True)
+            plain = render_session(session('working'), style, 2, 3, NOW)
+            self.assertNotEqual(held.tobytes(), plain.tobytes(), style)
+            self.assertEqual(held.crop((0, 0, 240, 200)).tobytes(), plain.crop((0, 0, 240, 200)).tobytes(), style)
+
+
 class SessionLoopTests(unittest.TestCase):
     def test_no_sessions_returns_face_unchanged(self):
         face = render_page(snapshot(NOW), style='digital')

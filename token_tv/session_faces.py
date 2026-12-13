@@ -101,9 +101,10 @@ def _top(cv, session, now):
     return BAND
 
 
-def _footer(cv, session, position, total, now):
+def _footer(cv, session, position, total, now, held=False):
+    """How long ago, and the screen's number of the loop's screens (the face is 1, as on the keys), or HOLD."""
     cv.text((8, FOOT), elapsed_label(now - session.last_activity) + ' ago', _text(22), DIM)
-    cv.text((232, FOOT), f'{position}/{total}', _text(22), DIM, anchor='ra')
+    cv.text((232, FOOT), 'HOLD' if held else f'{position}/{total}', _text(22), ACCENT if held else DIM, anchor='ra')
 
 
 def _cells(cv, box, done, total):
@@ -140,7 +141,7 @@ def _window(count, current, rows):
     return start, end, count - end
 
 
-def _render_list(session, position, total, now):
+def _render_list(session, position, total, now, held=False):
     cv = Canvas(BACKGROUND)
     y = _top(cv, session, now)
     done, count = _counts(session)
@@ -161,7 +162,7 @@ def _render_list(session, position, total, now):
         cv.text((27, line), _fit(cv.draw, task.title, _text(30), 207), _text(30), colour)
     if hidden:
         cv.text((27, top + (end - start) * pitch), f'+{hidden} more', _text(30), DIM)
-    _footer(cv, session, position, total, now)
+    _footer(cv, session, position, total, now, held)
     return cv.finish()
 
 
@@ -180,7 +181,7 @@ def _dots(draw, x, y, tasks, width):
     return True
 
 
-def _render_mascot(session, position, total, now):
+def _render_mascot(session, position, total, now, held=False):
     cv = Canvas(BACKGROUND)
     y = _top(cv, session, now)
     done, count = _counts(session)
@@ -213,18 +214,19 @@ def _render_mascot(session, position, total, now):
             cv.text((8, top + 12 + n * 24), _fit(cv.draw, '· ' + task.title, _text(26), 224), _text(26), '#b3bcc7')
         if len(shown) < len(left) and rows >= 2:
             cv.text((8, top + 12 + len(shown) * 24), f'+{len(left) - len(shown)} more', _text(26), DIM)
-    _footer(cv, session, position, total, now)
+    _footer(cv, session, position, total, now, held)
     return cv.finish()
 
 
 RENDERERS = {'list': _render_list, 'mascot': _render_mascot}
 
 
-def render_session(session, style, position, total, now):
-    """The 240x240 RGB screen of `session` in `style`, as screen `position` of `total` in the loop."""
+def render_session(session, style, position, total, now, held=False):
+    """The 240x240 RGB screen of `session` in `style`, as screen `position` of `total` in the loop (the face is
+    screen 1), or held on the clock (`held`: HOLD in place of the numbers)."""
     if style not in RENDERERS:
         raise ValueError('Unknown session screen style')
-    return RENDERERS[style](session, position, total, now)
+    return RENDERERS[style](session, position, total, now, held)
 
 
 FACE_STILL_MS = 6000  # a still face's turn in the loop
@@ -258,8 +260,8 @@ def _one_palette(frames):
 
 
 def _encode(face_frames, sessions, style, now):
-    screens = [(render_session(s, style, n, len(sessions), now), STOPPED_MS if s.state == 'stopped' else SESSION_MS)
-               for n, s in enumerate(sessions, 1)]
+    screens = [(render_session(s, style, n, len(sessions) + 1, now), STOPPED_MS if s.state == 'stopped' else SESSION_MS)
+               for n, s in enumerate(sessions, 2)]  # numbered like the keys: the face is screen 1
     pairs = face_frames + screens
     return gif.encode(_one_palette([frame for frame, _ in pairs]), [ms for _, ms in pairs])
 

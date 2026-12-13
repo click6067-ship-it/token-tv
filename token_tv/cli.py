@@ -266,9 +266,9 @@ def demo(args):
     from token_tv.session_faces import SESSION_STYLES, render_session
     sessions = sample_sessions(time.time())
     for style in SESSION_STYLES:
-        for n, session in enumerate(sessions, 1):
+        for n, session in enumerate(sessions, 2):  # numbered like the keys: the face is screen 1
             name = out / f'demo-sessions-{style}{"-stopped" if session.state == "stopped" else ""}.png'
-            render_session(session, style, n, len(sessions), time.time()).save(name)
+            render_session(session, style, n, len(sessions) + 1, time.time()).save(name)
             print(name)
     from token_tv.autostart import how
     print(f'Sample data only (DEMO). For your own usage on your clock: {how()} start')
