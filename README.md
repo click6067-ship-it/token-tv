@@ -10,6 +10,7 @@
 
 Turn a ~$5 AliExpress clock (GeekMagic SmallTV) into pixel pets for Claude Code and Codex. They react to your agents and keep your usage limits in sight. No firmware flashing. [Which clock to buy](https://github.com/click6067-ship-it/token-tv/blob/main/docs/hardware-compatibility.md#buying-a-clock)
 
+**The one-page tour:** [what the clock says when your agent does something](https://click6067-ship-it.github.io/token-tv/meet/), from the scenes and limits to setup.  
 **See every scene:** [the collection](https://click6067-ship-it.github.io/token-tv/collection/), a few still sealed.  
 **Try it:** [live demo](https://click6067-ship-it.github.io/token-tv/) or `npx token-tv demo`, no clock or login needed.  
 **Set it up:** `npx token-tv start` (or `uvx token-tv start`) on a computer that stays on. It finds the clock on your Wi-Fi and your signed-in tools. Or tell your AI *"Set up TokenTV for me"* ([AGENTS.md](https://github.com/click6067-ship-it/token-tv/blob/main/AGENTS.md)).

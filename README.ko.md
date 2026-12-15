@@ -10,6 +10,7 @@
 
 약 5달러 알리익스프레스 시계(GeekMagic SmallTV)가 Claude Code와 Codex의 픽셀 펫이 됩니다. 에이전트에 반응하고 사용 한도를 보여 줍니다. 펌웨어는 그대로예요.
 
+**한 페이지로 보기:** [에이전트가 무엇을 하면 시계가 뭐라고 하는지](https://click6067-ship-it.github.io/token-tv/meet/), 장면과 한도부터 설치까지.  
 **모든 장면 보기:** [도감](https://click6067-ship-it.github.io/token-tv/collection/), 몇 개는 아직 봉인돼 있어요.  
 **구경하기:** [라이브 데모](https://click6067-ship-it.github.io/token-tv/) 또는 `npx token-tv demo`, 시계·로그인 없이 바로.  
 **설치하기:** 계속 켜 두는 컴퓨터에서 `npx token-tv start`(또는 `uvx token-tv start`). 같은 와이파이의 시계와 로그인된 도구를 찾습니다. AI에게 *"TokenTV 설정해줘"* 라고 해도 됩니다([AGENTS.md](AGENTS.md)).
