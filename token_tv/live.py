@@ -377,7 +377,8 @@ class DisplayPreferences:
         if self._reader is None:
             try:
                 homes = homes_from_config(self.config)
-            except Exception:  # noqa: BLE001 — homes that cannot be found give no sessions, never a stopped TokenTV
+            except Exception as error:  # noqa: BLE001 — homes that cannot be found give no sessions, not a stop
+                print(f"TokenTV cannot find the Claude homes for the session screens: {error}", flush=True)
                 homes = []
             self._reader = SessionReader(homes)
         return self._reader
@@ -1243,6 +1244,8 @@ def main(argv=None, ready=None):
                         break
                     if what is None and not screens:  # a picture with a moment or session titles is never kept
                         write_private(state_dir / name, image)
+                    elif screens:  # nor an older one: the titles stay on the clock alone
+                        (state_dir / name).unlink(missing_ok=True)
                     # The clock plays and answers on one core: while it takes a picture the animation holds. So
                     # the send and the switch go together as the loop ends: the loop plays out whole, holds a
                     # moment, and the new one starts. A one-off's event or a box's cut-in waits for it too.

@@ -261,8 +261,7 @@ class LoopTests(unittest.TestCase):
         rig.clock.settle()
         on_clock = rig.showing()[0]
         self.assertIn(6000, gif_delays(on_clock))  # the loop with the session is on the clock
-        kept = [p.read_bytes() for p in rig.state.glob('tokentv.*')]
-        self.assertNotIn(on_clock, kept)  # only the face goes to the state folder, never the titles
+        self.assertEqual(list(rig.state.glob('tokentv.*')), [])  # no picture kept, and an older one taken away
 
     def test_a_raised_hand_does_not_wait_behind_the_session_screens(self):
         history(self.home, time.time() - 30)

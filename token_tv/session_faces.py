@@ -73,11 +73,15 @@ def _fallbacks(size, bundled, system):
     return tuple(fonts)
 
 
+PLAIN = str.maketrans({'→': '->', '←': '<-', '⇒': '=>', '—': '-', '–': '-', '…': '...', '✓': 'v', '✔': 'v', '✗': 'x',
+                       '“': '"', '”': '"', '‘': "'", '’': "'", '•': '·'})  # symbols the pixel font lacks, in its letters
+
+
 def _say(text, font):
     """(text, font) to draw `text` in: `font` when it has every letter, else the first fallback that has them all.
     With none, the letters it lacks are '?', and a text with no letter it has is left out (''): a row of '????'
     says nothing, while the count and the bar still do."""
-    text = ' '.join(str(text).split())
+    text = ' '.join(str(text).translate(PLAIN).split())
     missing = [c for c in text if not _has(font, c)]
     if not missing:
         return text, font

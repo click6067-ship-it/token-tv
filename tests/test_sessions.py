@@ -147,6 +147,19 @@ class ParseTranscriptTests(unittest.TestCase):
         self.assertEqual(statuses(parse_transcript(write_log(self.d, 'c.jsonl', waiting + [result(use_id)]))),
                          [('Build', 'in_progress')])
 
+    def test_task_update_that_says_it_failed_changes_nothing(self):
+        entry, use_id = assistant('TaskUpdate', taskId='1', status='completed')
+        answer = result(use_id)
+        answer['toolUseResult'] = {'success': False, 'taskId': '1'}
+        entries = create('Build', '1') + [entry, answer]
+        self.assertEqual(statuses(parse_transcript(write_log(self.d, 'a.jsonl', entries))), [('Build', 'pending')])
+
+    def test_an_odd_tool_id_is_skipped(self):
+        entry, _ = assistant('Bash', command='ls')
+        entry['message']['content'][0]['id'] = ['not', 'an', 'id']
+        log = parse_transcript(write_log(self.d, 'a.jsonl', [plan(items=items(('A', 'pending'))), entry]))
+        self.assertEqual(len(log.tasks), 1)
+
     def test_task_update_renames_the_task(self):
         entry, use_id = assistant('TaskUpdate', taskId='1', subject='Build the site')
         entries = create('Build', '1') + [entry, result(use_id)]
@@ -163,6 +176,11 @@ class ParseTranscriptTests(unittest.TestCase):
         self.assertEqual(len(parse_transcript(write_log(self.d, 'c.jsonl', answered)).tasks), 2)
         meta = dict(prompt(at=5), isMeta=True)  # what the app adds on its own is not a request either
         self.assertEqual(len(parse_transcript(write_log(self.d, 'd.jsonl', finished + [meta])).tasks), 2)
+        for n, added in enumerate((prompt('<task-notification> a task ended'), prompt('<system-reminder> x'),
+                                   prompt('[Request interrupted by user]'), prompt('<local-command-stdout>ok'),
+                                   prompt('<command-name>/model</command-name>'), dict(prompt('Summary'), isCompactSummary=True))):
+            log = parse_transcript(write_log(self.d, f'e{n}.jsonl', finished + [added]))
+            self.assertEqual(len(log.tasks), 2, added)
 
     def test_a_tool_still_running_is_known(self):
         entry, use_id = assistant('Bash', at=0, command='make')
@@ -212,9 +230,9 @@ class ClassifyTests(unittest.TestCase):
 
     def test_a_long_tool_is_still_working(self):
         now = 10_000
-        self.assertEqual(classify(log(PENDING, False, now - 1800, running=True), now).state, 'working')  # a long build
-        self.assertEqual(classify(log(PENDING, False, now - 3599, running=True), now).state, 'working')
-        self.assertIsNone(classify(log(PENDING, False, now - 3601, running=True), now))  # an hour of nothing: gone
+        self.assertEqual(classify(log(PENDING, False, now - 650, running=True), now).state, 'working')  # a 10-min build
+        self.assertEqual(classify(log(PENDING, False, now - 661, running=True), now).state, 'stopped')  # longer than
+        # any command may run: waiting at a permission prompt, or the program was closed mid-tool
         self.assertEqual(classify(log(PENDING, False, now - 601), now).state, 'stopped')  # nothing running: stopped
 
     def test_title_falls_back_to_project(self):
@@ -311,15 +329,26 @@ class ReaderTests(unittest.TestCase):
         path.write_text(''.join(json.dumps(e) + '\n' for e in entries), encoding='utf-8')
         self.assertEqual([t.title for t in reader.read(time.time())[0].tasks], ['Z'])
 
-    def test_reader_keeps_a_session_whose_tool_runs_long(self):
-        then = time.time() - 30 * 60
-        entry, _ = assistant('Bash', command='make')
+    def quiet_session(self, tool, minutes):
+        then = time.time() - minutes * 60
+        entry, _ = assistant(tool, description='look around')
         entries = [plan(items=items(('Build', 'in_progress'))), entry]
         for e in entries:
             e['timestamp'] = datetime.fromtimestamp(then, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
         path = write_log(self.projects, 's.jsonl', entries)
         os.utime(path, (then, then))
+        return path
+
+    def test_reader_keeps_a_session_whose_subagent_works(self):
+        path = self.quiet_session('Task', 30)  # the main history says nothing while a subagent works
+        agent = path.parent / path.stem / 'subagents' / 'agent-1.jsonl'
+        agent.parent.mkdir(parents=True)
+        agent.write_text('{}\n', encoding='utf-8')  # its own history moves
         self.assertEqual([s.state for s in SessionReader([self.home]).read(time.time())], ['working'])
+
+    def test_reader_lets_a_dead_tool_go(self):
+        self.quiet_session('Bash', 30)  # no command runs half an hour: closed mid-tool
+        self.assertEqual(SessionReader([self.home]).read(time.time()), [])
 
     def stamp_now(self):
         return datetime.fromtimestamp(time.time(), timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')

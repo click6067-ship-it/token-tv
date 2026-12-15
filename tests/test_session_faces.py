@@ -68,6 +68,7 @@ class RenderSessionTests(unittest.TestCase):
         from token_tv.session_faces import _say, _text
         vt = _text(30)
         self.assertEqual(_say('Ação  ok', vt), ('Ação ok', vt))  # the bundled font has it: as it is
+        self.assertEqual(_say('Fix login → deploy — done…', vt), ('Fix login -> deploy - done...', vt))  # a symbol
         text, font = _say('Миграция Ω', vt)  # Cyrillic and Greek: the bundled Manrope has them
         self.assertEqual(text, 'Миграция Ω')
         self.assertIsNot(font, vt)

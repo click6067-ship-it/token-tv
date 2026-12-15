@@ -113,9 +113,10 @@ session's name, how many of its tasks are done, the one in progress and what is 
 whole checklist) or the **Mascot** style (Clawd, a dot per task, what it is doing and what is left). Preview them
 with `token-tv demo` (`demo-sessions-*.png`, sample data).
 
-A session gets a screen while it has a task list with tasks left and did something in the last ten minutes, or has a
-tool still running (a long build, a subagent: up to an hour). One with tasks left whose turn ended, or that has said
-nothing for ten minutes with no tool running (waiting at a permission prompt, say), counts as stopped: a red `STOPPED`
+A session gets a screen while it has a task list with tasks left and did something in the last ten minutes; a
+command still running counts for up to eleven (a build at Bash's ten-minute limit), and a subagent at work counts as
+the session doing something. One with tasks left whose turn ended, or that has said nothing for that long (waiting at
+a permission prompt, say), counts as stopped: a red `STOPPED`
 band with how long ago, first in the loop and ten seconds on screen instead of six, for up to fifteen minutes after it
 last did something. A finished one says `DONE` for ten minutes, until a new request starts. Three sessions at most;
 the face alone when there are none. Times move in ten-minute steps, so time passing alone sends the clock nothing. A

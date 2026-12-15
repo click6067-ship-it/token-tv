@@ -5,6 +5,7 @@ reads those files, to draw a picture for the clock; it never writes them and rea
 The task list comes from the two tools that keep one: the desktop app's `update_plan` and the terminal's
 `TaskCreate` / `TaskUpdate`.
 """
+import dataclasses
 import json
 import os
 from dataclasses import dataclass
@@ -109,14 +110,22 @@ class _TaskTools:
 WAITS_FOR_USER = ('AskUserQuestion', 'ExitPlanMode')  # tool calls that wait for an answer, not for work
 
 
+APP_WORDS = ('<task-notification>', '<system-reminder>', '<local-command-', '<command-name>', '<command-message>',
+             '[Request interrupted')  # user entries the app writes itself: a task's news, a stop, a local command
+
+
 def _prompt(entry, content):
     """Whether a user entry is a new request typed by the user (not a tool's answer, not one the app adds itself)."""
-    if entry.get('isMeta') or entry.get('isSidechain'):
+    if any(entry.get(flag) for flag in ('isMeta', 'isSidechain', 'isCompactSummary', 'isVisibleInTranscriptOnly')):
         return False
     if isinstance(content, str):
-        return bool(content.strip())
-    return (any(isinstance(b, dict) and b.get('type') == 'text' for b in content)
-            and not any(isinstance(b, dict) and b.get('type') == 'tool_result' for b in content))
+        texts = [content]
+    elif any(isinstance(b, dict) and b.get('type') == 'tool_result' for b in content):
+        return False
+    else:
+        texts = [str(b.get('text', '')) for b in content if isinstance(b, dict) and b.get('type') == 'text']
+    texts = [t.strip() for t in texts if t.strip()]
+    return bool(texts) and not any(t.startswith(APP_WORDS) for t in texts)
 
 
 class _Transcript:
@@ -158,6 +167,8 @@ class _Transcript:
             if kind == 'assistant' and block.get('type') == 'tool_use':
                 name, data, use_id = str(block.get('name', '')), block.get('input'), block.get('id')
                 data = data if isinstance(data, dict) else {}
+                if not isinstance(use_id, str):  # not a call this reader can follow
+                    continue
                 if name not in WAITS_FOR_USER:
                     self.running.add(use_id)
                 if name.endswith('update_plan') and self.plan.apply(data):
@@ -168,11 +179,14 @@ class _Transcript:
                     self.tools.updating[use_id] = data
             elif kind == 'user' and block.get('type') == 'tool_result':
                 use_id = block.get('tool_use_id')
+                if not isinstance(use_id, str):
+                    continue
                 self.running.discard(use_id)
                 result = entry.get('toolUseResult')
                 if isinstance(result, dict) and self.tools.created(use_id, result.get('task')):
                     self.last = 'tools'
-                if self.tools.answered(use_id, bool(block.get('is_error'))):
+                failed = bool(block.get('is_error')) or isinstance(result, dict) and result.get('success') is False
+                if self.tools.answered(use_id, failed):
                     self.last = 'tools'
 
     def log(self):
@@ -223,7 +237,10 @@ def parse_transcript(path):
 IDLE_STOP = 600  # seconds without news before a session whose turn has not ended counts as stopped (the user's pick)
 STOPPED_KEEP = 900  # a stopped session stays on the clock this long after it last did something (15 min)
 DONE_KEEP = 600  # a finished session stays this long after it last did something
-TOOL_KEEP = 3600  # a tool still running (a long build, a subagent) keeps a quiet session working this long
+TOOL_KEEP = 660  # a command still running keeps a quiet session working this long: Bash's longest run is 10 minutes,
+# so one that has not answered after that is waiting at a permission prompt, or was closed mid-tool (a subagent's own
+# history, <session>/subagents/, shows when it works)
+LOOK_BACK = 3600  # a history quiet this long is read once anyway, in case a subagent of it is at work
 MAX_SESSIONS = 3
 
 
@@ -292,12 +309,14 @@ def homes_from_config(config):
     return homes
 
 
-def _stat(entry):
-    return entry.stat()  # (from the folder listing itself on Windows: no extra call per file)
+def _stat(path):
+    return os.stat(path)
 
 
 def _histories(home):
-    """(path, stat) of each history file in `home`: <home>/projects/<project>/<session>.jsonl, one folder listing each."""
+    """(path, its folder listing's stat) of each history file in `home`: <home>/projects/<project>/<session>.jsonl.
+    On Windows the listing's stat comes free with it, but may lag while a program holds the file open: it only picks
+    the files worth an exact look."""
     try:
         projects = [e for e in os.scandir(Path(home) / 'projects') if e.is_dir()]
     except OSError:
@@ -309,9 +328,23 @@ def _histories(home):
             continue
         for entry in files:
             try:
-                yield Path(entry.path), _stat(entry)
+                yield Path(entry.path), entry.stat()
             except OSError:  # gone meanwhile, or a path Windows cannot open (over 260 characters)
                 continue
+
+
+def _subagents_moved(path):
+    """When the newest history of the session's subagents (<project>/<session>/subagents/*.jsonl) last changed, or
+    None: while a subagent works, the session's own history says nothing."""
+    newest = None
+    try:
+        for entry in os.scandir(path.parent / path.stem / 'subagents'):
+            if entry.name.endswith('.jsonl'):
+                moved = _stat(entry.path).st_mtime
+                newest = moved if newest is None else max(newest, moved)
+    except OSError:
+        return newest
+    return newest
 
 
 class SessionReader:
@@ -325,11 +358,19 @@ class SessionReader:
     def read(self, now):
         found, kept = [], {}
         for home in self.homes:
-            for path, stat in _histories(home):
-                if stat.st_mtime < now - max(STOPPED_KEEP, TOOL_KEEP):
+            for path, listed in _histories(home):
+                cached = self.seen.get(str(path))
+                running = bool(cached and cached[1].running)
+                if listed.st_mtime < now - LOOK_BACK and not running:
+                    continue
+                if listed.st_mtime < now - STOPPED_KEEP and cached and not running:
+                    kept[str(path)] = cached  # read already: quiet, and nothing of it running
+                    continue
+                try:
+                    stat = _stat(path)
+                except OSError:
                     continue
                 mark = (stat.st_size, stat.st_mtime_ns)
-                cached = self.seen.get(str(path))
                 if cached and cached[0] == mark:
                     transcript = cached[1]
                 else:
@@ -340,7 +381,12 @@ class SessionReader:
                 if transcript is None:
                     continue
                 kept[str(path)] = (mark, transcript)
-                session = classify(transcript.log(), now)
+                log = transcript.log()
+                if log.tool_running and log.last_activity is not None:  # a subagent's work is the session's
+                    moved = _subagents_moved(path)
+                    if moved is not None and moved > log.last_activity:
+                        log = dataclasses.replace(log, last_activity=moved)
+                session = classify(log, now)
                 if session is not None:
                     found.append(session)
         self.seen = kept
