@@ -6,7 +6,7 @@
   <a href="https://github.com/steipete/CodexBar#desk-display"><img alt="Listed in CodexBar" src="https://img.shields.io/badge/listed%20in-CodexBar-555555"></a>
 </p>
 
-<p align="center"><a href="https://click6067-ship-it.github.io/token-tv/collection/"><img src="https://raw.githubusercontent.com/click6067-ship-it/token-tv/main/docs/images/desk-scenes.gif" width="360" alt="TokenTV's own frames on an illustrated desk clock: Clawd needs you when Claude asks for permission, holds court when Claude runs rm -rf, sees a ghost when a file is deleted, says DONE when the turn ends, then Codex rains code"></a><br><sub>An illustrated desk; every screen is a frame TokenTV draws. <a href="https://click6067-ship-it.github.io/token-tv/meet/#real">The real clock</a></sub></p>
+<p align="center"><a href="https://click6067-ship-it.github.io/token-tv/collection/"><img src="https://raw.githubusercontent.com/click6067-ship-it/token-tv/main/docs/images/desk-scenes-wide.gif" width="100%" alt="TokenTV's own frames on an illustrated desk clock: Clawd needs you when Claude asks for permission, holds court when Claude runs rm -rf, sees a ghost when a file is deleted, says DONE when the turn ends, then Codex rains code"></a><br><sub>An illustrated desk; every screen is a frame TokenTV draws. <a href="https://click6067-ship-it.github.io/token-tv/meet/#real">The real clock</a></sub></p>
 
 Turn a ~$5 AliExpress clock (GeekMagic SmallTV) into pixel pets for Claude Code and Codex. They react to your agents and keep your usage limits in sight. No firmware flashing. [Which clock to buy](https://github.com/click6067-ship-it/token-tv/blob/main/docs/hardware-compatibility.md#buying-a-clock)
 

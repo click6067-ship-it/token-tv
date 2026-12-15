@@ -6,7 +6,7 @@
   <a href="https://github.com/steipete/CodexBar#desk-display"><img alt="Listed in CodexBar" src="https://img.shields.io/badge/listed%20in-CodexBar-555555"></a>
 </p>
 
-<p align="center"><a href="https://click6067-ship-it.github.io/token-tv/collection/"><img src="docs/images/desk-scenes.gif" width="360" alt="그림으로 그린 책상 위 시계에 TokenTV가 직접 그린 장면: Claude가 허락을 구하면 손 들기, rm -rf를 돌리면 재판, 파일을 지우면 유령, 턴이 끝나면 DONE, 그리고 Codex의 코드 비"></a><br><sub>책상은 그림이고, 화면은 모두 TokenTV가 그린 프레임이에요. <a href="https://click6067-ship-it.github.io/token-tv/meet/#real">실물 시계 보기</a></sub></p>
+<p align="center"><a href="https://click6067-ship-it.github.io/token-tv/collection/"><img src="docs/images/desk-scenes-wide.gif" width="100%" alt="그림으로 그린 책상 위 시계에 TokenTV가 직접 그린 장면: Claude가 허락을 구하면 손 들기, rm -rf를 돌리면 재판, 파일을 지우면 유령, 턴이 끝나면 DONE, 그리고 Codex의 코드 비"></a><br><sub>책상은 그림이고, 화면은 모두 TokenTV가 그린 프레임이에요. <a href="https://click6067-ship-it.github.io/token-tv/meet/#real">실물 시계 보기</a></sub></p>
 
 약 5달러 알리익스프레스 시계(GeekMagic SmallTV)가 Claude Code와 Codex의 픽셀 펫이 됩니다. 에이전트에 반응하고 사용 한도를 보여 줍니다. 펌웨어는 그대로예요.
 
