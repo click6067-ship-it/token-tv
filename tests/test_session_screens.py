@@ -253,6 +253,31 @@ class LoopTests(unittest.TestCase):
         self.assertTrue(pictures)
         self.assertTrue(any(max(gif_delays(image)) < 6000 for image in pictures))  # no 6 s screen in it
 
+    def test_a_loop_with_session_titles_is_not_kept_on_disk(self):
+        history(self.home, time.time() - 30)
+        rig = Rig(self)
+        self.switch_on(rig)
+        rig.clock.advance(3 * rig.loop(rig.showing()[0]))
+        rig.clock.settle()
+        on_clock = rig.showing()[0]
+        self.assertIn(6000, gif_delays(on_clock))  # the loop with the session is on the clock
+        kept = [p.read_bytes() for p in rig.state.glob('tokentv.*')]
+        self.assertNotIn(on_clock, kept)  # only the face goes to the state folder, never the titles
+
+    def test_a_raised_hand_does_not_wait_behind_the_session_screens(self):
+        history(self.home, time.time() - 30)
+        rig = Rig(self)
+        self.switch_on(rig)
+        rig.clock.advance(3 * rig.loop(rig.showing()[0]))
+        rig.clock.settle()
+        rig.clock.to(rig.end_of_loop() + 1)  # early in a loop: its session screens are still to come
+        since = rig.clock.now()
+        self.assertGreater(rig.end_of_loop() - since, 5)
+        rig.say('claude.ask')  # Claude Code waits for you
+        went = [when for when, _ in rig.played if when >= since]
+        self.assertTrue(went)  # on the clock now, not as the loop with the sessions ends
+        self.assertLess(went[0] - since, 1)
+
 
 if __name__ == '__main__':
     unittest.main()
