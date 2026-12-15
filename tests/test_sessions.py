@@ -43,6 +43,16 @@ def result(use_id, at=0, task=None):
     return entry
 
 
+def failed(use_id, at=0):
+    entry = result(use_id, at)
+    entry['message']['content'][0]['is_error'] = True
+    return entry
+
+
+def prompt(text='next thing', at=0):
+    return {'type': 'user', 'timestamp': stamp(at), 'message': {'role': 'user', 'content': text}}
+
+
 def create(subject, task_id, at=0):
     entry, use_id = assistant('TaskCreate', at, subject=subject, description='', activeForm=subject)
     return [entry, result(use_id, at, {'id': task_id, 'subject': subject})]
@@ -126,6 +136,41 @@ class ParseTranscriptTests(unittest.TestCase):
         log = parse_transcript(write_log(self.d, 's.jsonl', entries))
         self.assertEqual([t.status for t in log.tasks], ['pending', 'pending'])
 
+    def test_task_update_counts_only_once_it_succeeded(self):
+        entries = create('Build', '1')
+        entry, use_id = assistant('TaskUpdate', taskId='1', status='completed')
+        entries += [entry, failed(use_id)]  # refused: the task is still to do
+        self.assertEqual(statuses(parse_transcript(write_log(self.d, 'a.jsonl', entries))), [('Build', 'pending')])
+        entry, use_id = assistant('TaskUpdate', taskId='1', status='in_progress')
+        waiting = create('Build', '1') + [entry]  # no result yet: not applied yet
+        self.assertEqual(statuses(parse_transcript(write_log(self.d, 'b.jsonl', waiting))), [('Build', 'pending')])
+        self.assertEqual(statuses(parse_transcript(write_log(self.d, 'c.jsonl', waiting + [result(use_id)]))),
+                         [('Build', 'in_progress')])
+
+    def test_task_update_renames_the_task(self):
+        entry, use_id = assistant('TaskUpdate', taskId='1', subject='Build the site')
+        entries = create('Build', '1') + [entry, result(use_id)]
+        self.assertEqual(statuses(parse_transcript(write_log(self.d, 'a.jsonl', entries))), [('Build the site', 'pending')])
+
+    def test_a_new_request_after_a_finished_list_drops_the_list(self):
+        finished = [plan(items=items(('A', 'completed'), ('B', 'completed')), stop='end_turn')]
+        log = parse_transcript(write_log(self.d, 'a.jsonl', finished + [prompt(at=5)]))
+        self.assertEqual(log.tasks, ())  # a new request: that list is over, not the session's state now
+        unfinished = [plan(items=items(('A', 'completed'), ('B', 'pending')), stop='end_turn'), prompt(at=5)]
+        self.assertEqual(len(parse_transcript(write_log(self.d, 'b.jsonl', unfinished)).tasks), 2)
+        entry, use_id = assistant('Bash', at=1, command='ls')
+        answered = finished + [entry, result(use_id, at=2)]  # a tool's answer is not a new request
+        self.assertEqual(len(parse_transcript(write_log(self.d, 'c.jsonl', answered)).tasks), 2)
+        meta = dict(prompt(at=5), isMeta=True)  # what the app adds on its own is not a request either
+        self.assertEqual(len(parse_transcript(write_log(self.d, 'd.jsonl', finished + [meta])).tasks), 2)
+
+    def test_a_tool_still_running_is_known(self):
+        entry, use_id = assistant('Bash', at=0, command='make')
+        self.assertTrue(parse_transcript(write_log(self.d, 'a.jsonl', [entry])).tool_running)
+        self.assertFalse(parse_transcript(write_log(self.d, 'b.jsonl', [entry, result(use_id, at=5)])).tool_running)
+        asking = assistant('AskUserQuestion', at=0, questions=[])[0]  # waits for the user, not for work
+        self.assertFalse(parse_transcript(write_log(self.d, 'c.jsonl', [asking])).tool_running)
+
     def test_no_tasks_and_no_title(self):
         log = parse_transcript(write_log(self.d, 's.jsonl', [assistant(stop='end_turn')[0]]))
         self.assertEqual((log.tasks, log.title), ((), None))
@@ -139,9 +184,9 @@ class ParseTranscriptTests(unittest.TestCase):
         self.assertIsNone(parse_transcript(self.d / 'missing.jsonl'))
 
 
-def log(tasks, ended, at, title='T', path='p/s.jsonl'):
+def log(tasks, ended, at, title='T', path='p/s.jsonl', running=False):
     return SessionLog(path=path, project='proj', title=title, tasks=tuple(Task(t, s) for t, s in tasks),
-                      last_activity=at, turn_ended=ended)
+                      last_activity=at, turn_ended=ended, tool_running=running)
 
 
 PENDING = [('a', 'completed'), ('b', 'pending')]
@@ -164,6 +209,13 @@ class ClassifyTests(unittest.TestCase):
         self.assertIsNone(classify(log(ALL_DONE, True, now - 601), now))
         self.assertIsNone(classify(log((), True, now - 60), now))
         self.assertIsNone(classify(log(PENDING, False, None), now))
+
+    def test_a_long_tool_is_still_working(self):
+        now = 10_000
+        self.assertEqual(classify(log(PENDING, False, now - 1800, running=True), now).state, 'working')  # a long build
+        self.assertEqual(classify(log(PENDING, False, now - 3599, running=True), now).state, 'working')
+        self.assertIsNone(classify(log(PENDING, False, now - 3601, running=True), now))  # an hour of nothing: gone
+        self.assertEqual(classify(log(PENDING, False, now - 601), now).state, 'stopped')  # nothing running: stopped
 
     def test_title_falls_back_to_project(self):
         self.assertEqual(classify(log(PENDING, False, 9_990, title=None), 10_000).title, 'proj')
@@ -218,7 +270,7 @@ class ReaderTests(unittest.TestCase):
         old = self.working(self.projects, 'old.jsonl')
         os.utime(old, (time.time() - 3 * 3600, time.time() - 3 * 3600))
         reader = SessionReader([self.home])
-        with mock.patch('token_tv.sessions.parse_transcript', wraps=sessions.parse_transcript) as parse:
+        with mock.patch('token_tv.sessions.read_on', wraps=sessions.read_on) as parse:
             self.assertEqual([s.key for s in reader.read(time.time())], [str(recent)])
             self.assertEqual(parse.call_count, 1)
             reader.read(time.time())
@@ -228,18 +280,47 @@ class ReaderTests(unittest.TestCase):
             reader.read(time.time())
             self.assertEqual(parse.call_count, 2)
 
+    def test_reader_reads_only_what_was_added(self):
+        path = self.working(self.projects, 's.jsonl')
+        reader = SessionReader([self.home])
+        self.assertEqual([t.status for t in reader.read(time.time())[0].tasks], ['in_progress', 'pending'])
+        with mock.patch.object(sessions._Transcript, 'take', autospec=True, side_effect=sessions._Transcript.take) as take:
+            with path.open('a', encoding='utf-8') as f:
+                f.write(json.dumps(dict(plan(advance=True), timestamp=self.stamp_now())) + '\n' + '{"type": "assi')
+            self.assertEqual([t.status for t in reader.read(time.time())[0].tasks], ['completed', 'in_progress'])
+            self.assertEqual(take.call_count, 1)  # the new line only, not the whole file again
+            with path.open('a', encoding='utf-8') as f:
+                f.write('stant"}\n')  # the line being written ends: read now
+            reader.read(time.time())
+            self.assertEqual(take.call_count, 2)
+
+    def test_reader_reads_a_rewritten_file_from_the_start(self):
+        path = self.working(self.projects, 's.jsonl')
+        reader = SessionReader([self.home])
+        reader.read(time.time())
+        entries = [dict(plan(items=items(('Z', 'in_progress'))), timestamp=self.stamp_now())]
+        path.write_text(''.join(json.dumps(e) + '\n' for e in entries), encoding='utf-8')
+        self.assertEqual([t.title for t in reader.read(time.time())[0].tasks], ['Z'])
+
+    def test_reader_keeps_a_session_whose_tool_runs_long(self):
+        then = time.time() - 30 * 60
+        entry, _ = assistant('Bash', command='make')
+        entries = [plan(items=items(('Build', 'in_progress'))), entry]
+        for e in entries:
+            e['timestamp'] = datetime.fromtimestamp(then, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+        path = write_log(self.projects, 's.jsonl', entries)
+        os.utime(path, (then, then))
+        self.assertEqual([s.state for s in SessionReader([self.home]).read(time.time())], ['working'])
+
+    def stamp_now(self):
+        return datetime.fromtimestamp(time.time(), timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+
     def test_reader_with_missing_home_is_empty(self):
         self.assertEqual(SessionReader([self.home / 'nope']).read(time.time()), [])
 
     def test_reader_skips_a_file_it_cannot_stat(self):
         self.working(self.projects, 's.jsonl')
-        real = Path.stat
-
-        def stat(path, *args, **kwargs):  # only the history files: glob may stat folders on its own (Python 3.12)
-            if path.suffix == '.jsonl':
-                raise OSError('path too long')
-            return real(path, *args, **kwargs)
-        with mock.patch.object(Path, 'stat', stat):
+        with mock.patch.object(sessions, '_stat', side_effect=OSError('path too long')):
             self.assertEqual(SessionReader([self.home]).read(time.time()), [])
 
 

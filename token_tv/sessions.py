@@ -28,6 +28,7 @@ class SessionLog:
     tasks: tuple[Task, ...]
     last_activity: float | None  # epoch seconds of the last assistant or user entry
     turn_ended: bool
+    tool_running: bool = False  # a tool call (a build, a subagent) has not answered yet
 
 
 def _when(text):
@@ -70,11 +71,13 @@ class _Plan:
 
 
 class _TaskTools:
-    """The terminal's list: TaskCreate adds (its id arrives with the tool's result), TaskUpdate moves or deletes."""
+    """The terminal's list: TaskCreate adds (its id arrives with the tool's result), TaskUpdate moves, renames or
+    deletes once its own result says it worked (a refused update changes nothing)."""
 
     def __init__(self):
         self.tasks = {}  # id -> [title, status], in creation order
         self.creating = set()  # tool_use ids of TaskCreate calls whose result has not come yet
+        self.updating = {}  # tool_use id -> the TaskUpdate's input, until its result comes
 
     def created(self, use_id, task):
         if use_id not in self.creating or not isinstance(task, dict) or 'id' not in task:
@@ -83,79 +86,144 @@ class _TaskTools:
         self.tasks[str(task['id'])] = [str(task.get('subject', '')), 'pending']
         return True
 
+    def answered(self, use_id, failed):
+        """The result of the TaskUpdate `use_id` came: applied unless it `failed`. True when the list changed."""
+        data = self.updating.pop(use_id, None)
+        return data is not None and not failed and self.update(data)
+
     def update(self, data):
         task = self.tasks.get(str(data.get('taskId')))
         if task is None:
             return False
         if data.get('status') == 'deleted':
             del self.tasks[str(data['taskId'])]
-        elif data.get('status') in STATUSES:
-            task[1] = data['status']
-        else:
-            return False
-        return True
+            return True
+        changed = False
+        if data.get('status') in STATUSES:
+            task[1], changed = data['status'], True
+        if isinstance(data.get('subject'), str) and data['subject']:
+            task[0], changed = data['subject'], True
+        return changed
+
+
+WAITS_FOR_USER = ('AskUserQuestion', 'ExitPlanMode')  # tool calls that wait for an answer, not for work
+
+
+def _prompt(entry, content):
+    """Whether a user entry is a new request typed by the user (not a tool's answer, not one the app adds itself)."""
+    if entry.get('isMeta') or entry.get('isSidechain'):
+        return False
+    if isinstance(content, str):
+        return bool(content.strip())
+    return (any(isinstance(b, dict) and b.get('type') == 'text' for b in content)
+            and not any(isinstance(b, dict) and b.get('type') == 'tool_result' for b in content))
+
+
+class _Transcript:
+    """What one history file says so far. Read on from where the last read stopped (`read_on`): Claude Code only adds
+    lines, so a long history costs its new lines, not the whole file again."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.offset = 0  # bytes read so far, up to the end of a whole line
+        self.plan, self.tools, self.last = _Plan(), _TaskTools(), None  # last: which list changed last
+        self.title, self.activity, self.turn_ended = None, None, False
+        self.running = set()  # tool_use ids still working (no result yet)
+
+    def chosen(self):
+        return self.plan.tasks if self.last == 'plan' else list(self.tools.tasks.values()) if self.last == 'tools' else []
+
+    def take(self, entry):
+        kind = entry.get('type')
+        if kind == 'custom-title' and entry.get('customTitle'):
+            self.title = str(entry['customTitle'])
+            return
+        if kind not in ('assistant', 'user'):
+            return
+        when = _when(entry.get('timestamp'))
+        if when is not None:
+            self.activity = when if self.activity is None else max(self.activity, when)
+        message = entry.get('message') if isinstance(entry.get('message'), dict) else {}
+        self.turn_ended = kind == 'assistant' and message.get('stop_reason') == 'end_turn'
+        raw = message.get('content')
+        content = raw if isinstance(raw, list) else []
+        if kind == 'user' and _prompt(entry, raw if isinstance(raw, str) else content):
+            self.running.clear()
+            listed = self.chosen()
+            if listed and all(t[1] == 'completed' for t in listed):  # a new request: that list is over
+                self.plan.tasks, self.tools.tasks, self.last = [], {}, None
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if kind == 'assistant' and block.get('type') == 'tool_use':
+                name, data, use_id = str(block.get('name', '')), block.get('input'), block.get('id')
+                data = data if isinstance(data, dict) else {}
+                if name not in WAITS_FOR_USER:
+                    self.running.add(use_id)
+                if name.endswith('update_plan') and self.plan.apply(data):
+                    self.last = 'plan'
+                elif name == 'TaskCreate':
+                    self.tools.creating.add(use_id)
+                elif name == 'TaskUpdate':
+                    self.tools.updating[use_id] = data
+            elif kind == 'user' and block.get('type') == 'tool_result':
+                use_id = block.get('tool_use_id')
+                self.running.discard(use_id)
+                result = entry.get('toolUseResult')
+                if isinstance(result, dict) and self.tools.created(use_id, result.get('task')):
+                    self.last = 'tools'
+                if self.tools.answered(use_id, bool(block.get('is_error'))):
+                    self.last = 'tools'
+
+    def log(self):
+        return SessionLog(path=str(self.path), project=self.path.parent.name, title=self.title,
+                          tasks=tuple(Task(t, s) for t, s in self.chosen()), last_activity=self.activity,
+                          turn_ended=self.turn_ended, tool_running=bool(self.running) and not self.turn_ended)
+
+
+def read_on(transcript, path):
+    """`transcript` with the whole lines added to `path` since the last read (a line being written is read next
+    time); a file that shrank was rewritten, and is read again from the start. None when it cannot be read."""
+    path = Path(path)
+    if transcript is None or transcript.path != path:
+        transcript = _Transcript(path)
+    try:
+        with path.open('rb') as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() < transcript.offset:
+                transcript = _Transcript(path)
+            handle.seek(transcript.offset)
+            data = handle.read()
+    except OSError:
+        return None
+    end = data.rfind(b'\n')
+    if end < 0:
+        return transcript
+    for raw in data[:end].split(b'\n'):
+        try:
+            entry = json.loads(raw.decode('utf-8', errors='replace'))
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            transcript.take(entry)
+    transcript.offset += end + 1
+    return transcript
 
 
 def parse_transcript(path):
     """The session in the history file `path`, or None when it cannot be read. A line that is not JSON (one being
     written now, say) is skipped; a file that breaks the reader in any other way is left out, never the clock."""
     try:
-        return _parse(Path(path))
+        transcript = read_on(None, path)
+        return transcript and transcript.log()
     except Exception:  # noqa: BLE001 — one odd history must not stop the usual face
         return None
-
-
-def _parse(path):
-    plan, tools, last = _Plan(), _TaskTools(), None  # last: which list changed last ('plan' or 'tools')
-    title, activity, turn_ended = None, None, False
-    try:
-        lines = path.open(encoding='utf-8', errors='replace')
-    except OSError:
-        return None
-    with lines:
-        for line in lines:
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(entry, dict):
-                continue
-            kind = entry.get('type')
-            if kind == 'custom-title' and entry.get('customTitle'):
-                title = str(entry['customTitle'])
-                continue
-            if kind not in ('assistant', 'user'):
-                continue
-            when = _when(entry.get('timestamp'))
-            if when is not None:
-                activity = when if activity is None else max(activity, when)
-            message = entry.get('message') if isinstance(entry.get('message'), dict) else {}
-            turn_ended = kind == 'assistant' and message.get('stop_reason') == 'end_turn'
-            content = message.get('content') if isinstance(message.get('content'), list) else []
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                if kind == 'assistant' and block.get('type') == 'tool_use':
-                    name, data = str(block.get('name', '')), block.get('input')
-                    data = data if isinstance(data, dict) else {}
-                    if name.endswith('update_plan') and plan.apply(data):
-                        last = 'plan'
-                    elif name == 'TaskCreate':
-                        tools.creating.add(block.get('id'))
-                    elif name == 'TaskUpdate' and tools.update(data):
-                        last = 'tools'
-                elif kind == 'user' and block.get('type') == 'tool_result':
-                    result = entry.get('toolUseResult')
-                    if isinstance(result, dict) and tools.created(block.get('tool_use_id'), result.get('task')):
-                        last = 'tools'
-    chosen = plan.tasks if last == 'plan' else list(tools.tasks.values()) if last == 'tools' else []
-    return SessionLog(path=str(path), project=path.parent.name, title=title,
-                      tasks=tuple(Task(t, s) for t, s in chosen), last_activity=activity, turn_ended=turn_ended)
 
 
 IDLE_STOP = 600  # seconds without news before a session whose turn has not ended counts as stopped (the user's pick)
 STOPPED_KEEP = 900  # a stopped session stays on the clock this long after it last did something (15 min)
 DONE_KEEP = 600  # a finished session stays this long after it last did something
+TOOL_KEEP = 3600  # a tool still running (a long build, a subagent) keeps a quiet session working this long
 MAX_SESSIONS = 3
 
 
@@ -175,7 +243,7 @@ def classify(log, now):
     quiet = now - log.last_activity
     if all(t.status == 'completed' for t in log.tasks):
         state = 'done' if quiet <= DONE_KEEP else None
-    elif not log.turn_ended and quiet <= IDLE_STOP:
+    elif not log.turn_ended and (quiet <= IDLE_STOP or log.tool_running and quiet <= TOOL_KEEP):
         state = 'working'
     else:
         state = 'stopped' if quiet <= STOPPED_KEEP else None
@@ -218,30 +286,55 @@ def homes_from_config(config):
     return homes
 
 
+def _stat(entry):
+    return entry.stat()  # (from the folder listing itself on Windows: no extra call per file)
+
+
+def _histories(home):
+    """(path, stat) of each history file in `home`: <home>/projects/<project>/<session>.jsonl, one folder listing each."""
+    try:
+        projects = [e for e in os.scandir(Path(home) / 'projects') if e.is_dir()]
+    except OSError:
+        return
+    for project in projects:
+        try:
+            files = [e for e in os.scandir(project.path) if e.name.endswith('.jsonl')]
+        except OSError:
+            continue
+        for entry in files:
+            try:
+                yield Path(entry.path), _stat(entry)
+            except OSError:  # gone meanwhile, or a path Windows cannot open (over 260 characters)
+                continue
+
+
 class SessionReader:
-    """The sessions of `homes` worth a screen. A history file is read again only once its size or time changes."""
+    """The sessions of `homes` worth a screen. A history file is read on only once its size or time changes, and
+    then only its new lines."""
 
     def __init__(self, homes):
         self.homes = [Path(h) for h in homes]
-        self.seen = {}  # path -> ((size, mtime_ns), SessionLog)
+        self.seen = {}  # path -> ((size, mtime_ns), _Transcript)
 
     def read(self, now):
         found, kept = [], {}
         for home in self.homes:
-            for path in home.glob('projects/*/*.jsonl'):
-                try:
-                    stat = path.stat()
-                except OSError:  # gone meanwhile, or a path Windows cannot open (over 260 characters)
-                    continue
-                if stat.st_mtime < now - STOPPED_KEEP:
+            for path, stat in _histories(home):
+                if stat.st_mtime < now - max(STOPPED_KEEP, TOOL_KEEP):
                     continue
                 mark = (stat.st_size, stat.st_mtime_ns)
                 cached = self.seen.get(str(path))
-                parsed = cached[1] if cached and cached[0] == mark else parse_transcript(path)
-                if parsed is None:
+                if cached and cached[0] == mark:
+                    transcript = cached[1]
+                else:
+                    try:
+                        transcript = read_on(cached and cached[1], path)
+                    except Exception:  # noqa: BLE001 — one odd history must not stop the others
+                        transcript = None
+                if transcript is None:
                     continue
-                kept[str(path)] = (mark, parsed)
-                session = classify(parsed, now)
+                kept[str(path)] = (mark, transcript)
+                session = classify(transcript.log(), now)
                 if session is not None:
                     found.append(session)
         self.seen = kept
