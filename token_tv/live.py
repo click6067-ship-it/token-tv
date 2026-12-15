@@ -382,11 +382,23 @@ class DisplayPreferences:
         self.changed = Wake()
         self.trouble = None  # why pictures do not reach the clock now, for the dashboard
         self.sessions = session_choice(config.get('session_screens'))
-        self.reader = SessionReader(homes_from_config(config))  # read only while the session screens are on
+        self._reader = None  # made the first time the session screens are on: off, nothing about them is looked up
         self.reading = threading.Lock()
         self.held = None  # the screen a key holds on the clock: {'screen', 'key', 'title'}; kept in memory only
         self.hold_count = 0  # moves with every change of what is held: a picture waiting for its loop's end redraws
         self.on_hold = lambda: self.changed.set('show')  # main() also wakes a wait for a loop's end
+
+    @property
+    def reader(self):
+        """The session reader, made on first use from the config's Claude homes."""
+        if self._reader is None:
+            try:
+                homes = homes_from_config(self.config)
+            except Exception as error:  # noqa: BLE001 — homes that cannot be found give no sessions, not a stop
+                print(f"TokenTV cannot find the Claude homes for the session screens: {error}", flush=True)
+                homes = []
+            self._reader = SessionReader(homes)
+        return self._reader
 
     def snapshot(self):
         with self.lock:
@@ -885,9 +897,13 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                                         'problem': display['problem']}).encode())
 
         def sessions_request(self):
-            """POST /display/sessions {"enabled": bool, "style": "list" | "mascot"}: the session screens, saved."""
+            """POST /display/sessions {"enabled": bool, "style": "list" | "mascot"}: the session screens, saved. From
+            this computer only, even when the dashboard is open to the network: turning them on reads its histories."""
             if preferences is None:
                 self.send_error(409, 'Display settings unavailable')
+                return
+            if not from_this_computer(self.client_address):
+                self.send_error(403, 'Session screens are chosen only from this computer')
                 return
             origin = self.headers.get('Origin')
             if origin and not same_origin(origin, self.headers.get('Host')):
@@ -1235,7 +1251,14 @@ def main(argv=None, ready=None):
             moments.CLOCK.wait(kick, min(until, until if turn is None else turn) - now)
         return False
 
-    def show(image, name, digest, what, receipts, where, paced, readable):
+    def switch_due(came, what):
+        """switch_at for a picture with the moment `what`: an agent's moment of its own (a raised hand, say) goes at
+        once while the clock's loop has session screens in it, never behind their still seconds."""
+        if moments.urgent(what) and shown.get('sessions'):
+            return None
+        return switch_at(shown, came, moments.CLOCK.now())
+
+    def show(image, name, digest, what, receipts, where, paced, readable, sessions=False):
         """Send `image` and make it the one the clock shows, its loop starting as the switch is done; `what` is the
         agent's moment in it, `paced` when its pace ticks stand, `readable` whether its readout says the thinking
         word in `what` (said()). A bow, a treat or the break is then over: it plays that one loop, and what follows
@@ -1265,6 +1288,7 @@ def main(argv=None, ready=None):
         # old slot off after the new one went on too (and every one of a full activation).
         shown['at'], wall = moments.CLOCK.now(), time.time()
         shown['loop'] = loop_seconds(image, device, frame_ms) if name == FILES[1] else None
+        shown['sessions'] = sessions  # whether its loop has session screens after the face
         last_upload = (name, digest)
         pace['at'] = paced
         displayed['what'] = what
@@ -1351,7 +1375,7 @@ def main(argv=None, ready=None):
                     if on_key:  # a key holds a session: its screen alone, no moment, no one-off
                         egg = quiet_loop = None
                         follows, (what, since, mark) = False, (None, None, None)
-                        drawn = snapshot
+                        drawn, screens = snapshot, (on_key[0],)  # (a session's title: not kept on disk either)
                         (image, name, digest), paced = held_picture(*on_key), pace['at']
                     else:
                         follows = style == 'arcade' and egg is None  # a one-off takes the whole loop: no moment in it
@@ -1364,20 +1388,22 @@ def main(argv=None, ready=None):
                         displayed['what'] = what
                         agents.shown(what, shown['at'], readable=readable)
                         break
-                    if what is None:  # a picture with an agent's moment in it is never kept
+                    if what is None and not screens:  # a picture with a moment or session titles is never kept
                         write_private(state_dir / name, image)
+                    elif screens:  # nor an older one: the titles stay on the clock alone
+                        (state_dir / name).unlink(missing_ok=True)
                     # The clock plays and answers on one core: while it takes a picture the animation holds. So
                     # the send and the switch go together as the loop ends: the loop plays out whole, holds a
                     # moment, and the new one starts. A one-off's event or a box's cut-in waits for it too.
                     due = (None if at_once or preferences.hold_count != shown_hold['count']  # a key: at once
-                           else switch_at(shown, came, moments.CLOCK.now()))
+                           else switch_due(came, what))
                     if follows and due is not None and what != displayed['what']:  # as sync_moments would show it
                         due = min(due, switch_at(shown, since, moments.CLOCK.now()))
                     if due is not None and not hold(due, seen, what, follows):
                         if stopping.is_set():
                             return delivered
                         continue  # a moment or a reading changed while the loop played out: draw it in
-                    show(image, name, digest, what, receipts, where, paced, readable)
+                    show(image, name, digest, what, receipts, where, paced, readable, bool(screens))
                     break
                 if what is None:  # receipts say nothing of the agents' moments
                     write_json(state_dir / "display-receipt.json", {"at": int(time.time()), "style": style, "uploads": receipts})
@@ -1475,10 +1501,11 @@ def main(argv=None, ready=None):
                 cycle(False)  # shows is not known (a send failed): one in full, drawn from what TokenTV has, with the
                 continue  # moment, at once or as the loop it holds ends
             drawn = moments.overlay(base(), what, mark)
-            image, name, digest, paced = picture(drawn, 'arcade', None, session_screens(what))
+            screens = session_screens(what)
+            image, name, digest, paced = picture(drawn, 'arcade', None, screens)
             readable = said(drawn, what)
             due = (None if preferences.hold_count != shown_hold['count'] else  # a key: at once
-                   switch_at(shown, since, moments.CLOCK.now()))  # the end of the loop that was playing when it became due
+                   switch_due(since, what))  # the end of the loop that was playing when it became due
             if due is not None and not hold(due, seen, what):
                 if stopping.is_set():
                     return
@@ -1488,7 +1515,7 @@ def main(argv=None, ready=None):
                 agents.shown(what, shown['at'], readable=readable)
                 continue
             try:
-                show(image, name, digest, what, [], {}, paced, readable)
+                show(image, name, digest, what, [], {}, paced, readable, bool(screens))
             except (OSError, ValueError, KeyError, HTTPException) as error:
                 agents.drop_bow()  # (a break stays due)
                 reason = problem_of(error)

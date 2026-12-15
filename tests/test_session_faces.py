@@ -63,15 +63,38 @@ class RenderSessionTests(unittest.TestCase):
         for style in SESSION_STYLES:
             self.assertEqual(render_session(hard, style, 3, 3, NOW).size, (240, 240))
 
-    def test_text_the_font_cannot_draw_shows_question_marks(self):
-        from token_tv.session_faces import _drawable, _text
-        self.assertEqual(_drawable('Ação ok', _text(30)), 'Ação ok')
-        self.assertEqual(_drawable('Привет 日本', _text(30)), '?????? ??')
-        cyrillic = session('working', title='Миграция', tasks=[('Проверка', 'in_progress')])
+    def test_other_scripts_draw_in_a_font_that_has_them(self):
+        from token_tv import session_faces
+        from token_tv.session_faces import _say, _text
+        vt = _text(30)
+        self.assertEqual(_say('Ação  ok', vt), ('Ação ok', vt))  # the bundled font has it: as it is
+        self.assertEqual(_say('Fix login → deploy — done…', vt), ('Fix login -> deploy - done...', vt))  # a symbol
+        text, font = _say('Миграция Ω', vt)  # Cyrillic and Greek: the bundled Manrope has them
+        self.assertEqual(text, 'Миграция Ω')
+        self.assertIsNot(font, vt)
+        korean = session('working', title='결제 마이그레이션', tasks=[('테스트 작성', 'in_progress')])
         blank = session('working', title=' ', tasks=[(' ', 'in_progress')])
+        with mock.patch.object(session_faces, 'SYSTEM_FONTS', ()):  # a computer with no font for it
+            self.assertEqual(_say('결제 마이그레이션', vt)[0], '')  # nothing readable: left out, not '????'
+            self.assertEqual(_say('Build 결제', vt)[0], 'Build ??')  # part readable: the rest marked
+            for style in SESSION_STYLES:  # the count and the bar still say how it goes
+                self.assertEqual(render_session(korean, style, 1, 1, NOW).tobytes(),
+                                 render_session(blank, style, 1, 1, NOW).tobytes(), style)
+        cyrillic = session('working', title='Миграция', tasks=[('Проверка', 'in_progress')])
         for style in SESSION_STYLES:
             self.assertNotEqual(render_session(cyrillic, style, 1, 1, NOW).tobytes(),
                                 render_session(blank, style, 1, 1, NOW).tobytes(), style)
+
+    def test_a_system_font_is_used_when_it_has_the_script(self):
+        from token_tv import session_faces
+        from token_tv.session_faces import _say, _text
+        bundled = str(session_faces.WEB / 'press-start-2p.ttf')  # stands in for a system font: one that is there
+        with mock.patch.object(session_faces, 'SYSTEM_FONTS', ('/no/such/font.ttf', bundled)), \
+                mock.patch.object(session_faces, 'BUNDLED_FALLBACK', 'no-such.ttf'):
+            session_faces._fallbacks.cache_clear()
+            self.addCleanup(session_faces._fallbacks.cache_clear)
+            text, font = _say('Ωmega', _text(30))
+        self.assertEqual(getattr(font, 'path', None), bundled)
 
     def test_unknown_style(self):
         with self.assertRaises(ValueError):
