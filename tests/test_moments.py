@@ -859,6 +859,16 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(raw(self.port, post_bytes(self.port, body=body, path='/collection/replay'))[0], 200)
         self.assertEqual(replays, ['box-1'])
 
+    def test_a_collection_replay_that_names_no_scene_is_a_400_and_not_a_dropped_connection(self):
+        class Locks:
+            def collection(self):
+                return {'found': [{'check': 'box-1'}]}
+        replays = []
+        self.serve(live.handler(UsageStore([]), None, Locks(), replays, threading.Event(), agents=self.m))
+        for body in (b'{"check":["box-1"]}', b'{"check":{"box-1":1}}', b'{"check":null}', b'{"check":1}'):
+            self.assertEqual(raw(self.port, post_bytes(self.port, body=body, path='/collection/replay'))[0], 400, body)
+        self.assertEqual(replays, [])
+
     def test_the_dashboards_other_paths_still_answer(self):
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
         conn.request('GET', '/display')
