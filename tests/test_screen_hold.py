@@ -90,6 +90,42 @@ class HoldStateTests(unittest.TestCase):
         self.prefs.hold_screen(1, self.now)
         self.assertEqual(self.prefs.held_payload(True), {'screen': 1, 'title': None})
 
+    def test_off_while_a_key_reads_the_sessions_wins(self):
+        real = self.prefs.screens
+
+        def screens(now):  # Working sessions goes Off while the key is still reading which session is screen 2
+            found = real(now)
+            self.prefs.set_sessions(False, 'list')
+            return found
+        self.prefs.screens = screens
+        with self.assertRaises(NoScreen):
+            self.prefs.hold_screen(2, self.now)
+        self.assertIsNone(self.prefs.held_payload(True))  # nothing held after the Off
+
+    def test_a_later_key_wins_over_one_still_reading(self):
+        real = self.prefs.screens
+
+        def screens(now):  # 1 is pressed while 2 is still reading
+            found = real(now)
+            self.prefs.hold_screen(1, now)
+            return found
+        self.prefs.screens = screens
+        self.prefs.hold_screen(2, self.now)
+        self.assertEqual(self.prefs.held_view(self.now), ('face',))  # the last key pressed
+
+    def test_the_number_is_the_place_on_the_clock(self):
+        a, b = self.prefs.screens(self.now)
+        self.prefs.on_clock([b, a])  # the loop on the clock (drawn before the order changed)
+        self.prefs.hold_screen(2, self.now)
+        self.assertEqual(self.prefs.held_payload(True), {'screen': 2, 'title': 'Beta'})  # what screen 2 showed
+        self.prefs.on_clock([a])
+        with self.assertRaises(NoScreen):
+            self.prefs.hold_screen(3, self.now)  # the clock's loop has one session
+        self.prefs.on_clock([a, b])
+        self.b.unlink()  # gone since that loop was drawn
+        with self.assertRaises(NoScreen):
+            self.prefs.hold_screen(3, self.now)
+
     def test_hold_wakes_the_clock(self):
         calls = []
         self.prefs.on_hold = lambda: calls.append(1)
@@ -226,6 +262,13 @@ class ClockHoldTests(unittest.TestCase):
         with Image.open(io.BytesIO(image)) as held:
             corner = held.convert('RGB').crop((180, 216, 240, 240))
             self.assertTrue(any(p[0] > 180 and 90 < p[1] < 150 for p in corner.getdata()))  # HOLD, in the accent colour
+
+    def test_a_key_holds_the_session_the_clock_shows_there(self):
+        rig = self.rig()
+        write_session(self.home, '0', 'Zero', time.time() - 10)  # a new session, first by order, not yet drawn
+        status, body = self.post(rig, '/display/show', {'screen': 2})
+        self.assertEqual(status, 200)
+        self.assertEqual(body['held'], {'screen': 2, 'title': 'Alpha'})  # screen 2 on the clock: Alpha
 
     def test_a_key_while_a_redraw_waits_still_goes_at_once(self):
         rig = self.rig()

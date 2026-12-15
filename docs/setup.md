@@ -132,8 +132,8 @@ computer's own; with none, the title is left out and the count and bar remain. A
 themselves.
 
 **Hold one screen with a key.** Each screen's corner shows its number: the face is 1, the sessions 2, 3 and so on.
-`token-tv show 2` holds screen 2 on the clock at once (the screen's corner says `HOLD`) and keeps to that session even
-when the loop's order changes; `token-tv show 1` holds the face; `token-tv show 0` brings the loop back from the start.
+`token-tv show 2` holds screen 2 of the loop the clock is playing, at once (the screen's corner says `HOLD`), and
+keeps to that session even when the loop's order changes; `token-tv show 1` holds the face; `token-tv show 0` brings the loop back from the start.
 Bind them to keys: on Windows the [AutoHotkey example](../examples/hotkeys) uses Right Ctrl + Right Shift + a number;
 on a Mac a Shortcuts action, on Linux your desktop's shortcuts or `xbindkeys`, each running `token-tv show N`. TokenTV
 never watches the keyboard, and takes these only from this computer. While a session is held, agent moments and

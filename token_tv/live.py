@@ -328,14 +328,16 @@ class Wake:
             return why
 
 
-def with_sessions(image, sessions, style, now):
+def with_sessions(image, sessions, style, now, drawn=None):
     """`image` with a screen for each of `sessions` after it; `image` alone when there are none, or when drawing them
-    fails: the session screens never cost the usual face."""
+    fails: the session screens never cost the usual face. `drawn`, a list, gets the sessions that made it in."""
     if not sessions:
         return image
     try:
-        return session_loop(image, sessions, style, now)
+        return session_loop(image, sessions, style, now, drawn)
     except Exception:  # noqa: BLE001
+        if drawn is not None:
+            drawn.clear()
         return image
 
 
@@ -387,6 +389,8 @@ class DisplayPreferences:
         self.held = None  # the screen a key holds on the clock: {'screen', 'key', 'title'}; kept in memory only
         self.hold_count = 0  # moves with every change of what is held: a picture waiting for its loop's end redraws
         self.on_hold = lambda: self.changed.set('show')  # main() also wakes a wait for a loop's end
+        self.session_turns = 0  # moves with every choice of Working sessions: a key that read before it does not count
+        self.looping = None  # [(key, title)] of the sessions in the loop on the clock, in place order; None: no clock
 
     @property
     def reader(self):
@@ -417,6 +421,7 @@ class DisplayPreferences:
             write_json(self.path, updated)
             self.config = updated
             self.sessions = choice
+            self.session_turns += 1
             if not enabled and self.held and self.held['screen'] >= 2:
                 self.held = None  # no session screens: a held session lets go
                 self.hold_count += 1
@@ -427,23 +432,43 @@ class DisplayPreferences:
         in place n - 1 of the loop now, kept to that session from then on (by its history), wherever it goes."""
         if isinstance(screen, bool) or not isinstance(screen, int) or not 0 <= screen <= MAX_SCREEN:
             raise ValueError('Screens are 0 to 9')
+        with self.lock:
+            enabled, turn, count, looping = self.sessions['enabled'], self.session_turns, self.hold_count, self.looping
         if screen >= 2:
-            with self.lock:
-                enabled = self.sessions['enabled']
             if not enabled:
                 raise NoScreen('No session screens: Working sessions is Off')
-            sessions = self.screens(now)
-            if screen - 2 >= len(sessions):
-                count = len(sessions)
-                raise NoScreen(f'No screen {screen}: the loop has the face and {count} session{"" if count == 1 else "s"}')
-            chosen = sessions[screen - 2]
-            held = {'screen': screen, 'key': chosen.key, 'title': chosen.title}
+            # The place on the clock's loop, as the screens' own numbers say; without a clock, the loop as it is now.
+            places = list(looping) if looping is not None else [(s.key, s.title) for s in self.screens(now)]
+            if screen - 2 >= len(places):
+                found = len(places)
+                raise NoScreen(f'No screen {screen}: the loop has the face and {found} session{"" if found == 1 else "s"}')
+            key, title = places[screen - 2]
+            if looping is not None:  # drawn a while ago: it must still be worth a screen
+                with self.reading:
+                    try:
+                        session = self.reader.session(key, now)
+                    except Exception:  # noqa: BLE001
+                        session = None
+                if session is None:
+                    raise NoScreen(f'Screen {screen} has just left the loop')
+                title = session.title
+            held = {'screen': screen, 'key': key, 'title': title}
         else:
             held = {'screen': 1, 'key': None, 'title': None} if screen == 1 else None
         with self.lock:
+            if screen >= 2 and (not self.sessions['enabled'] or self.session_turns != turn):
+                raise NoScreen('No session screens: Working sessions is Off')  # turned off while the key read
+            if self.hold_count != count:  # another key came in meanwhile: the last one pressed wins
+                return
             self.held = held
             self.hold_count += 1
         self.on_hold()
+
+    def on_clock(self, sessions):
+        """The loop now on the clock has a screen for each of `sessions`, in this order: a key's number is a place in
+        it, as the screens' own corners count."""
+        with self.lock:
+            self.looping = [(s.key, s.title) for s in sessions]
 
     def held_view(self, now):
         """What the clock holds now: None (the loop), ('face',), or ('session', its Session now, its screen). A held
@@ -1164,6 +1189,7 @@ def main(argv=None, ready=None):
     failed = {'break': 0, 'again': None}
     kick = threading.Event()  # set when the moments change, and to stop: a wait for a loop's end looks again
     shown_hold = {'count': 0}  # preferences.hold_count as the clock's picture went: another one goes at once
+    drew = {'digest': None, 'sessions': []}  # the last picture() drawn, and the sessions in its loop
     preferences.on_hold = lambda: (kick.set(), preferences.changed.set('show'))  # a key: at once, not at the loop's end
     agents = moments.Moments({account.get('provider') for account in config['accounts']},
                              wake=lambda: (kick.set(), preferences.changed.set('moment')), active=ACTIVE_SECONDS)
@@ -1290,6 +1316,8 @@ def main(argv=None, ready=None):
         shown['loop'] = loop_seconds(image, device, frame_ms) if name == FILES[1] else None
         shown['sessions'] = sessions  # whether its loop has session screens after the face
         last_upload = (name, digest)
+        if digest == drew['digest']:  # a loop (not a held still): its places are what a key's number means now
+            preferences.on_clock(drew['sessions'])
         pace['at'] = paced
         displayed['what'] = what
         agents.shown(what, shown['at'], wall, readable)
@@ -1322,17 +1350,22 @@ def main(argv=None, ready=None):
         each of `sessions` after it. Time passing alone moves no pace tick on the clock (x4): a picture that differs
         from the clock's in its ticks alone is the clock's own, its ticks where they stood; any other change draws
         them as they stand now."""
+        kept = []  # the sessions that made it into the loop (one too big for the clock leaves some out)
+
         def drawn(at):
             image = render_page(dict(snapshot, pace_at=at), 0, style, egg=egg)
-            return with_sessions(image, sessions, preferences.snapshot()['sessions']['style'], time.time())
+            return with_sessions(image, sessions, preferences.snapshot()['sessions']['style'], time.time(), kept)
         if style == 'arcade' and pace['at'] is not None and last_upload:
             image = drawn(pace['at'])
             name, digest = FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest()
             if (name, digest) == last_upload:
+                drew.update(digest=digest, sessions=list(kept))
                 return image, name, digest, pace['at']
         at = time.time()
         image = drawn(at)
-        return image, FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest(), at
+        digest = hashlib.sha256(image).hexdigest()
+        drew.update(digest=digest, sessions=list(kept))
+        return image, FILES[1] if image[:4] == b"GIF8" else FILES[0], digest, at
 
     def cycle(refresh=True, egg=None, came=None, at_once=False):
         """Read (if `refresh`: `--once`; a running TokenTV reads in read_usage), draw and upload; True once the
