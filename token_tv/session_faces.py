@@ -6,14 +6,15 @@ move in ten-minute steps (sessions.elapsed_label), so time passing alone changes
 """
 import functools
 import io
+import os
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from token_tv import gif
 from token_tv.device import LIMITS
 from token_tv.display import BRAND
 from token_tv.sessions import elapsed_label
-from token_tv.themes import Canvas, bot_sprite, face, place_bot
+from token_tv.themes import WEB, Canvas, bot_sprite, face, place_bot
 
 SESSION_STYLES = ('list', 'mascot')
 
@@ -45,26 +46,65 @@ def _glyph(font, char):
     return image.tobytes()
 
 
-def _drawable(text, font):
-    """`text` with every character the font has no glyph for (other scripts, emoji) as '?', so a row never draws as
-    nothing."""
-    missing = _glyph(font, '\U0010ffff')
-    return ''.join(c if c.isspace() or ord(c) < 128 or _glyph(font, c) != missing else '?' for c in str(text))
+BUNDLED_FALLBACK = 'manrope.ttf'  # Cyrillic, Greek and more, shipped with TokenTV
+_WINDOWS_FONTS = os.path.join(os.environ.get('WINDIR', 'C:\\Windows'), 'Fonts')
+SYSTEM_FONTS = tuple(os.path.join(_WINDOWS_FONTS, name) for name in (
+    'malgun.ttf', 'YuGothM.ttc', 'msyh.ttc', 'msjh.ttc', 'meiryo.ttc', 'segoeui.ttf', 'Nirmala.ttf')) + (
+    '/System/Library/Fonts/AppleSDGothicNeo.ttc', '/System/Library/Fonts/Hiragino Sans GB.ttc',
+    '/System/Library/Fonts/Supplemental/Arial Unicode.ttf', '/Library/Fonts/Arial Unicode.ttf',
+    '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
+    '/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc', '/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf',
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')  # the fonts other scripts are drawn in, where the computer has them
+
+
+def _has(font, char):
+    return char.isspace() or ord(char) < 128 or _glyph(font, char) != _glyph(font, '\U0010ffff')
+
+
+@functools.lru_cache(maxsize=64)
+def _fallbacks(size, bundled, system):
+    """The fonts to draw other scripts in at `size`: the bundled one, then those of the computer, as they load."""
+    fonts = []
+    for path in (str(WEB / bundled),) + tuple(system):
+        try:
+            fonts.append(ImageFont.truetype(path, max(8, round(size * 0.8))))  # (fuller letters than the pixel font)
+        except OSError:  # not on this computer
+            continue
+    return tuple(fonts)
+
+
+def _say(text, font):
+    """(text, font) to draw `text` in: `font` when it has every letter, else the first fallback that has them all.
+    With none, the letters it lacks are '?', and a text with no letter it has is left out (''): a row of '????'
+    says nothing, while the count and the bar still do."""
+    text = ' '.join(str(text).split())
+    missing = [c for c in text if not _has(font, c)]
+    if not missing:
+        return text, font
+    for other in _fallbacks(getattr(font, 'size', 20), BUNDLED_FALLBACK, SYSTEM_FONTS):
+        if all(_has(other, c) for c in missing):
+            return text, other
+    if len(missing) == len(text.replace(' ', '')):
+        return '', font
+    return ''.join(c if _has(font, c) else '?' for c in text), font
 
 
 def _fit(draw, text, font, width):
-    """`text` cut with '..' to fit `width` px."""
-    text = ' '.join(_drawable(text, font).split())
+    """(text, font): `text` cut with '..' to fit `width` px, in the font it draws in (_say)."""
+    text, font = _say(text, font)
     if draw.textlength(text, font=font) <= width:
-        return text
+        return text, font
     while text and draw.textlength(text.rstrip() + '..', font=font) > width:
         text = text[:-1]
-    return text.rstrip() + '..'
+    return text.rstrip() + '..', font
 
 
 def _wrap(draw, text, font, width, lines):
-    """`text` over at most `lines` lines of `width` px, the last one cut with '..'."""
-    words, out = ' '.join(_drawable(text, font).split()).split(' '), []
+    """(lines, font): `text` over at most `lines` lines of `width` px, the last one cut with '..'."""
+    text, font = _say(text, font)
+    if not text:
+        return [], font
+    words, out = text.split(' '), []
     while words and len(out) < lines - 1:
         line = words.pop(0)
         while words and draw.textlength(line + ' ' + words[0], font=font) <= width:
@@ -74,8 +114,8 @@ def _wrap(draw, text, font, width, lines):
             break
         out.append(line)
     if words:
-        out.append(_fit(draw, ' '.join(words), font, width))
-    return out
+        out.append(_fit(draw, ' '.join(words), font, width)[0])
+    return out, font
 
 
 def _counts(session):
@@ -149,7 +189,7 @@ def _render_list(session, position, total, now):
     corner = 'DONE' if session.state == 'done' else f'{done}/{count}'
     corner_w = cv.draw.textlength(corner, font=_pixel(13))
     cv.text((233, y + 9), corner, _pixel(13), ACCENT, anchor='ra')
-    cv.text((7, y + 2), _fit(cv.draw, session.title, _text(28), 226 - corner_w - 8), _text(28), INK)
+    cv.text((7, y + 2), *_fit(cv.draw, session.title, _text(28), 226 - corner_w - 8), INK)
     _cells(cv, (7, y + 37, 232, y + 43), done, count)
     top, pitch = y + 49, 33
     rows = max(1, (FOOT - top) // pitch)
@@ -158,7 +198,7 @@ def _render_list(session, position, total, now):
         line = top + row * pitch
         _icon(cv.draw, 8, line + 9, task.status)
         colour = DIM if task.status == 'completed' else CURRENT if task.status == 'in_progress' else INK
-        cv.text((27, line), _fit(cv.draw, task.title, _text(30), 207), _text(30), colour)
+        cv.text((27, line), *_fit(cv.draw, task.title, _text(30), 207), colour)
     if hidden:
         cv.text((27, top + (end - start) * pitch), f'+{hidden} more', _text(30), DIM)
     _footer(cv, session, position, total, now)
@@ -185,9 +225,9 @@ def _render_mascot(session, position, total, now):
     y = _top(cv, session, now)
     done, count = _counts(session)
     place_bot(cv.ink, bot_sprite('claude', 56, 44), (6, y + 6, 56, 44))
-    title = _wrap(cv.draw, session.title, _text(24), 166, 2)
+    title, font = _wrap(cv.draw, session.title, _text(24), 166, 2)
     for n, line in enumerate(title):
-        cv.text((68, y + 2 + n * 20), line, _text(24), INK)
+        cv.text((68, y + 2 + n * 20), line, font, INK)
     if not _dots(cv.draw, 68, y + 50, session.tasks, 166):
         cv.text((68, y + 45), f'{done}/{count} done', _text(24), ACCENT)
     box_top = y + 68
@@ -197,12 +237,12 @@ def _render_mascot(session, position, total, now):
     else:
         label = 'DOING' if session.tasks[current].status == 'in_progress' else 'NEXT'
         text = session.tasks[current].title
-    lines = _wrap(cv.draw, text, _text(30), 216, 2)
+    lines, font = _wrap(cv.draw, text, _text(30), 216, 2)
     box_bottom = box_top + 24 + 25 * len(lines)
     cv.draw.rounded_rectangle((5, box_top, 234, box_bottom), radius=5, fill='#15161b', outline='#33363d')
     cv.text((13, box_top + 7), label, _pixel(10), ACCENT)
     for n, line in enumerate(lines):
-        cv.text((13, box_top + 19 + n * 25), line, _text(30), CURRENT)
+        cv.text((13, box_top + 19 + n * 25), line, font, CURRENT)
     left = [t for n, t in enumerate(session.tasks) if t.status != 'completed' and n != current]
     if left:
         top = box_bottom + 7
@@ -210,7 +250,7 @@ def _render_mascot(session, position, total, now):
         rows = max(0, (FOOT - (top + 13)) // 24)
         shown = left if len(left) <= rows else left[:max(1, rows - 1)][:rows]
         for n, task in enumerate(shown):
-            cv.text((8, top + 12 + n * 24), _fit(cv.draw, '· ' + task.title, _text(26), 224), _text(26), '#b3bcc7')
+            cv.text((8, top + 12 + n * 24), *_fit(cv.draw, '· ' + task.title, _text(26), 224), '#b3bcc7')
         if len(shown) < len(left) and rows >= 2:
             cv.text((8, top + 12 + len(shown) * 24), f'+{len(left) - len(shown)} more', _text(26), DIM)
     _footer(cv, session, position, total, now)
