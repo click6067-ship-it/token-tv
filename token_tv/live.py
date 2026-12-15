@@ -38,6 +38,7 @@ from token_tv.update import UpdateNotice
 from token_tv.web_assets import HTML, ASSETS, asset
 from token_tv.sources import load_config
 from token_tv.session_faces import SESSION_STYLES, session_loop
+from token_tv.codex_sessions import codex_homes
 from token_tv.sessions import SessionReader, homes_from_config
 from token_tv.state import ACTIVE_SECONDS, MIN_FETCH_SECONDS, UsageStore
 
@@ -380,7 +381,12 @@ class DisplayPreferences:
             except Exception as error:  # noqa: BLE001 — homes that cannot be found give no sessions, not a stop
                 print(f"TokenTV cannot find the Claude homes for the session screens: {error}", flush=True)
                 homes = []
-            self._reader = SessionReader(homes)
+            try:
+                codex = codex_homes(self.config)
+            except Exception as error:  # noqa: BLE001 — the same for the Codex homes
+                print(f"TokenTV cannot find the Codex homes for the session screens: {error}", flush=True)
+                codex = []
+            self._reader = SessionReader(homes, codex)
         return self._reader
 
     def snapshot(self):

@@ -1,5 +1,6 @@
 """The session screens and the loop GIF they go in (sample data only)."""
 import argparse
+import dataclasses
 import unittest
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
@@ -101,6 +102,90 @@ class RenderSessionTests(unittest.TestCase):
             render_session(session('working'), 'grid', 1, 1, NOW)
 
 
+ACTIONS = (('command', 'npm test'), ('file', 'importer.py +2'), ('tool', 'github.search'),
+           ('message', 'All checks passed, opening the PR'))
+
+
+def codex(state, waiting=False, error=None, actions=ACTIONS, title='Fix the importer'):
+    return Session(key='rollout-x.jsonl', title=title, tasks=(), state=state, last_activity=NOW - 60, kind='codex',
+                   project='cotesaude', actions=actions, turn_commands=7, turn_files=3, waiting=waiting, error=error)
+
+
+class CodexScreenTests(unittest.TestCase):
+    CASES = {'working': codex('working'), 'asked': codex('working', waiting=True),
+             'waiting': codex('stopped', waiting=True), 'error': codex('stopped', error='usage limit reached'),
+             'done': codex('done')}
+
+    def test_both_styles_for_every_state(self):
+        for style in SESSION_STYLES:
+            for name, s in self.CASES.items():
+                image = render_session(s, style, 2, 3, NOW)
+                self.assertEqual((image.size, image.mode), ((240, 240), 'RGB'), (style, name))
+
+    def test_only_stopped_has_the_red_band(self):
+        for style in SESSION_STYLES:
+            for name, s in self.CASES.items():
+                band = red_band(render_session(s, style, 2, 3, NOW))
+                if s.state == 'stopped':
+                    self.assertGreater(band, 500, (style, name))
+                else:
+                    self.assertLess(band, 50, (style, name))
+
+    def test_states_look_different(self):
+        for style in SESSION_STYLES:
+            drawn = {name: render_session(s, style, 2, 3, NOW).tobytes() for name, s in self.CASES.items()}
+            self.assertEqual(len(set(drawn.values())), len(drawn), style)  # asked, waiting, error and done all show
+
+    def test_not_a_claude_screen(self):
+        claude = Session(key='k', title='Fix the importer', tasks=(), state='working', last_activity=NOW - 60)
+        self.assertNotEqual(render_session(codex('working'), 'list', 2, 3, NOW).tobytes(),
+                            render_session(claude, 'list', 2, 3, NOW).tobytes())
+
+    def test_long_command_with_line_breaks(self):
+        long = codex('working', actions=(('command', 'Get-ChildItem -Recurse\n| Where-Object Length -gt 1MB ' * 8),))
+        for style in SESSION_STYLES:
+            self.assertEqual(render_session(long, style, 2, 3, NOW).size, (240, 240))
+
+    def test_no_actions(self):
+        for style in SESSION_STYLES:
+            self.assertEqual(render_session(codex('working', actions=()), style, 2, 3, NOW).size, (240, 240))
+
+
+class CodexChecklistTests(unittest.TestCase):
+    def test_a_codex_checklist_gets_the_checklist_screen_in_codex_colours(self):
+        tasks = tuple(Task(t, st) for t, st in TASKS)
+        listed = Session(key='rollout-x.jsonl', title='Fix the importer', tasks=tasks, state='working',
+                         last_activity=NOW - 60, kind='codex', project='cotesaude', actions=ACTIONS)
+        claude = Session(key='k', title='Fix the importer', tasks=tasks, state='working', last_activity=NOW - 60)
+        for style in SESSION_STYLES:
+            with_list = render_session(listed, style, 2, 3, NOW)
+            without = render_session(dataclasses.replace(listed, tasks=()), style, 2, 3, NOW)
+            self.assertNotEqual(with_list.tobytes(), without.tobytes(), style)
+            self.assertNotEqual(with_list.tobytes(), render_session(claude, style, 2, 3, NOW).tobytes(), style)
+            lavender = sum(1 for p in with_list.getdata() if p[2] > 200 and p[0] < 190 and p[1] < 190)
+            self.assertGreater(lavender, 50, style)  # Codex's colour, not Claude's orange
+
+    def test_a_checklist_screen_still_says_why_codex_stopped(self):  # I3
+        tasks = tuple(Task(t, st) for t, st in TASKS)
+        base = Session(key='rollout-x.jsonl', title='Fix the importer', tasks=tasks, state='stopped', last_activity=NOW - 60,
+                       kind='codex', project='cotesaude', actions=(('message', 'Upgrade anyway?'),))
+        for style in SESSION_STYLES:
+            drawn = {name: render_session(s, style, 2, 3, NOW).tobytes() for name, s in (
+                ('quiet', base), ('waiting', dataclasses.replace(base, waiting=True)),
+                ('error', dataclasses.replace(base, error='usage limit reached')))}
+            self.assertEqual(len(set(drawn.values())), 3, style)
+            working = dataclasses.replace(base, state='working')
+            self.assertNotEqual(render_session(working, style, 2, 3, NOW).tobytes(),
+                                render_session(dataclasses.replace(working, waiting=True), style, 2, 3, NOW).tobytes(), style)
+
+    def test_commands_never_show(self):
+        a = codex('working', actions=(('command', 'npm test'), ('message', 'Tests pass, moving on to the docs')))
+        b = codex('working', actions=(('command', 'rm -rf build'), ('file', 'wrote x.py'),
+                                      ('message', 'Tests pass, moving on to the docs')))
+        for style in SESSION_STYLES:
+            self.assertEqual(render_session(a, style, 2, 3, NOW).tobytes(), render_session(b, style, 2, 3, NOW).tobytes(), style)
+
+
 class SessionLoopTests(unittest.TestCase):
     def test_no_sessions_returns_face_unchanged(self):
         face = render_page(snapshot(NOW), style='digital')
@@ -140,7 +225,9 @@ class DemoTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             self.assertEqual(cli.demo(argparse.Namespace(out=str(out), scale=1)), 0)
         for name in ('demo-sessions-list.png', 'demo-sessions-list-stopped.png',
-                     'demo-sessions-mascot.png', 'demo-sessions-mascot-stopped.png'):
+                     'demo-sessions-mascot.png', 'demo-sessions-mascot-stopped.png',
+                     'demo-sessions-codex-list.png', 'demo-sessions-codex-list-stopped.png',
+                     'demo-sessions-codex-mascot.png', 'demo-sessions-codex-mascot-stopped.png'):
             with Image.open(out / name) as image:
                 self.assertEqual(image.size, (240, 240), name)
 

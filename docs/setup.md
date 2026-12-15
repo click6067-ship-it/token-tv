@@ -130,6 +130,17 @@ the face without them and cannot switch them. Sessions in the cloud are not on t
 another script (Korean, Chinese, Cyrillic...) draws in a font that has it: the bundled Manrope or one of the
 computer's own; with none, the title is left out and the count and bar remain. Agent moments of their own (a wait, a bow, a pet) and one-off scenes keep their loop to
 themselves.
+
+**Codex sessions** share the loop. When Codex keeps a checklist in its messages (Markdown `- [x]` done, `- [~]` in
+progress, `- [ ]` left, `- [!]` blocked), that is its task list, on the same List and Mascot screens in Codex's colours;
+an instruction like *"Keep a checklist in this format and repeat it, updated, at the top of each progress message"* in
+`~/.codex/AGENTS.md` makes it do so. Without one, the screen shows what Codex last said and how many files it changed
+this turn, never its commands. A finished turn says `DONE` for ten minutes; the red band says `WAITING` for a turn that
+ended on a question you have not answered, `ERROR` for one that ended on an error (a usage limit, say), and `STOPPED` for
+an open turn quiet for ten minutes; a question while Codex works on reads `asked you`. TokenTV reads
+`<codex home>/sessions/**/rollout-*.jsonl` and the titles in `session_index.jsonl` (`$CODEX_HOME`, else `~/.codex`, and
+each Codex account's home), never a command or its output and nothing else there; Codex's own helper sessions and those
+Claude Code starts are left out.
 </details>
 
 ## Make it yours

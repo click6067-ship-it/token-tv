@@ -251,6 +251,13 @@ class Session:
     tasks: tuple[Task, ...]
     state: str  # 'working', 'stopped' or 'done'
     last_activity: float
+    kind: str = 'claude'  # 'claude' or 'codex'
+    project: str = ''
+    actions: tuple[tuple[str, str], ...] = ()  # Codex: the last few, oldest first: ('command'|'file'|'tool'|'message', text)
+    turn_commands: int = 0
+    turn_files: int = 0
+    waiting: bool = False  # Codex asked something that has no answer yet
+    error: str | None = None  # Codex: the turn ended in this error
 
 
 def classify(log, now):
@@ -351,9 +358,12 @@ class SessionReader:
     """The sessions of `homes` worth a screen. A history file is read on only once its size or time changes, and
     then only its new lines."""
 
-    def __init__(self, homes):
+    def __init__(self, homes, codex_homes=()):
         self.homes = [Path(h) for h in homes]
+        self.codex_homes = [Path(h) for h in codex_homes]
         self.seen = {}  # path -> ((size, mtime_ns), _Transcript)
+        self.codex = {}  # path -> CodexLog, read a little at a time
+        self.titles = {}  # codex home -> ((size, mtime_ns), {thread id: title})
 
     def read(self, now):
         found, kept = [], {}
@@ -390,4 +400,45 @@ class SessionReader:
                 if session is not None:
                     found.append(session)
         self.seen = kept
+        found += self.codex_sessions(now)
         return select(found)
+
+    def codex_title(self, home, session_id):
+        """A Codex thread's title from <home>/session_index.jsonl, read again only when that file changes."""
+        from token_tv.codex_sessions import codex_titles
+        index = home / 'session_index.jsonl'
+        try:
+            stat = index.stat()
+            mark = (stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            mark = None
+        cached = self.titles.get(str(home))
+        if not cached or cached[0] != mark:
+            cached = (mark, codex_titles(home) if mark else {})
+            self.titles[str(home)] = cached
+        return cached[1].get(session_id)
+
+    def codex_session(self, path, now):
+        from token_tv.codex_sessions import CodexLog, classify_codex, read_codex
+        home = next((h for h in self.codex_homes if str(path).startswith(str(h))), path.parents[4])
+        log = read_codex(self.codex.get(str(path)) or CodexLog(), path)
+        self.codex[str(path)] = log
+        return classify_codex(log, self.codex_title(home, log.session_id), now)
+
+    def codex_sessions(self, now):
+        """The Codex sessions worth a screen: histories changed in the last STOPPED_KEEP, each read from where the last
+        read stopped."""
+        found, kept = [], {}
+        for home in self.codex_homes:
+            for path in home.glob('sessions/*/*/*/rollout-*.jsonl'):
+                try:
+                    if path.stat().st_mtime < now - STOPPED_KEEP:
+                        continue
+                except OSError:
+                    continue
+                session = self.codex_session(path, now)
+                kept[str(path)] = self.codex[str(path)]
+                if session is not None:
+                    found.append(session)
+        self.codex = kept
+        return found

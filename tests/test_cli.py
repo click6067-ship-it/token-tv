@@ -174,7 +174,7 @@ class CliTest(unittest.TestCase):
         files = list((self.tmp / 'demo').iterdir())
         faces = [p for p in files if '@' not in p.name and not p.name.startswith('demo-sessions-')]
         self.assertEqual(len(faces), len(STYLES))
-        self.assertEqual(len([p for p in files if p.name.startswith('demo-sessions-')]), 4)  # the session screens
+        self.assertEqual(len([p for p in files if p.name.startswith('demo-sessions-')]), 8)  # Claude and Codex session screens
         self.assertIn('demo-space.gif', [p.name for p in files])
         signature = {'.jpg': b'\xff\xd8\xff', '.gif': b'GIF8', '.png': b'\x89PNG'}
         for path in files:  # every extension matches the bytes inside

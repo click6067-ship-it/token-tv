@@ -270,6 +270,13 @@ def demo(args):
             name = out / f'demo-sessions-{style}{"-stopped" if session.state == "stopped" else ""}.png'
             render_session(session, style, n, len(sessions), time.time()).save(name)
             print(name)
+    from token_tv.sample import sample_codex_sessions
+    codex = sample_codex_sessions(time.time())
+    for style in SESSION_STYLES:
+        for n, session in enumerate(codex, 2):
+            name = out / f'demo-sessions-codex-{style}{"-stopped" if session.state == "stopped" else ""}.png'
+            render_session(session, style, n, len(codex) + 1, time.time()).save(name)
+            print(name)
     from token_tv.autostart import how
     print(f'Sample data only (DEMO). For your own usage on your clock: {how()} start')
     return 0

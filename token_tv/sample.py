@@ -1,4 +1,6 @@
 """Synthetic accounts for the demo, the sample renders and tests. No real account data."""
+import dataclasses
+
 H, D = 3600, 86400
 # key, alias, provider, [(window, used %, seconds until reset)]
 SAMPLE = [
@@ -46,3 +48,28 @@ def sample_sessions(now):
     return [Session(key=key, title=title, tasks=tuple(Task(t, s) for t, s in tasks), state=state,
                     last_activity=now - ago)
             for key, title, state, ago, tasks in SESSION_SAMPLE]
+
+
+# Synthetic Codex sessions: one at work, one stopped on a question it asked (no real session data).
+CODEX_SAMPLE = [
+    ('rollout-sample-working.jsonl', 'Speed up the CSV importer', 'importer', 'working', 60, False,
+     (('command', 'pytest tests/test_import.py'), ('file', 'importer.py +2'), ('tool', 'github.search_code'),
+      ('command', 'python -m importer --profile')), 7, 3),
+    ('rollout-sample-asking.jsonl', 'Upgrade the payment SDK', 'payments', 'stopped', 15 * 60, True,
+     (('command', 'npm outdated'), ('file', 'package.json'),
+      ('message', 'Version 5 drops the legacy webhook API. Upgrade anyway?')), 4, 1),
+]
+
+
+CODEX_CHECKLIST = (('Profile the import', 'completed'), ('Batch the inserts', 'completed'),
+                   ('Stream the CSV rows', 'in_progress'), ('Compare the timings', 'pending'), ('Update the docs', 'pending'))
+
+
+def sample_codex_sessions(now):
+    from token_tv.sessions import Session, Task
+    sessions = [Session(key=key, title=title, tasks=(), state=state, last_activity=now - ago, kind='codex',
+                        project=project, actions=actions, turn_commands=commands, turn_files=files, waiting=waiting)
+                for key, title, project, state, ago, waiting, actions, commands, files in CODEX_SAMPLE]
+    # the one at work keeps a checklist in its messages, as Codex does when asked to
+    sessions[0] = dataclasses.replace(sessions[0], tasks=tuple(Task(t, st) for t, st in CODEX_CHECKLIST))
+    return sessions
