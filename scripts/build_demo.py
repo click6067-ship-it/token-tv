@@ -108,13 +108,15 @@ def build(out, site):
     frames.mkdir()
     state_frames = {}
     for state, rendered in demo_payloads(time.time()).items():
-        (frames / state).mkdir()
+        # Fresh keeps the original /frames/<face> paths (issues #1-#6 embed them); OLD and NO DATA get a folder each.
+        folder, prefix = (frames, '/frames') if state == 'fresh' else (frames / state, f'/frames/{state}')
+        folder.mkdir(exist_ok=True)
         paths = state_frames[state] = {}
         for style in STYLES:
             image = render_page(rendered, style=style)
             name = f"{style}.{'gif' if image[:4] == b'GIF8' else 'jpg'}"  # Space is animated
-            (frames / state / name).write_bytes(image)
-            paths[style] = f'/frames/{state}/{name}'
+            (folder / name).write_bytes(image)
+            paths[style] = f'{prefix}/{name}'
     display = {'style': 'arcade', 'applied_style': 'arcade', 'status': 'preview_only', 'styles': list(STYLES),
                'states': list(DEMO_STATES), 'state_frames': state_frames, 'frames': state_frames['fresh']}
     (out / 'demo-display.json').write_text(json.dumps(display), encoding='utf-8')

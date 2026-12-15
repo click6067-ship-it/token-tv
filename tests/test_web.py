@@ -87,6 +87,9 @@ class ThemesEndpointTests(unittest.TestCase):
         pixel = [display['state_frames'][state]['pixel'] for state in display['states']]
         self.assertEqual(len({(out / path.lstrip('/')).read_bytes() for path in pixel}), 3)  # three different readings,
         self.assertEqual(display['frames'], display['state_frames']['fresh'])  # and the old field still opens on fresh
+        for style, path in display['frames'].items():  # the fresh faces stay where issues #1-#6 link them
+            self.assertRegex(path, r'^/frames/[a-z-]+\.(jpg|gif)$')
+            self.assertTrue((out / path.lstrip('/')).is_file(), path)
 
 
 class GalleryTests(unittest.TestCase):
