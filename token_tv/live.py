@@ -1345,14 +1345,14 @@ def main(argv=None, ready=None):
                         egg = None if style == 'arcade' and moments.urgent(agents.wanted()[0]) else quiet_loop
                     elif entry and style == 'arcade' and moments.urgent(agents.wanted()[0]):  # it came meanwhile: first
                         return None
-                    held = holding_session()
-                    if held and entry:  # a one-off's own first picture while a session is held: it waits for 0
+                    on_key = holding_session()  # (not `held`: that is the clock's lock, used below when it moves)
+                    if on_key and entry:  # a one-off's own first picture while a session is held: it waits for 0
                         return None
-                    if held:  # a key holds a session: its screen alone, no moment, no one-off
+                    if on_key:  # a key holds a session: its screen alone, no moment, no one-off
                         egg = quiet_loop = None
                         follows, (what, since, mark) = False, (None, None, None)
                         drawn = snapshot
-                        (image, name, digest), paced = held_picture(*held), pace['at']
+                        (image, name, digest), paced = held_picture(*on_key), pace['at']
                     else:
                         follows = style == 'arcade' and egg is None  # a one-off takes the whole loop: no moment in it
                         what, since, mark = agents.wanted() if follows else (None, None, None)

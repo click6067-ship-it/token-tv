@@ -325,3 +325,26 @@ class ShowCommandTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MovedClockTests(unittest.TestCase):
+    """A clock that got a new address from the router is found there, with no session held and screens off."""
+
+    def test_the_clock_is_found_at_its_new_address(self):
+        import socket
+        with socket.socket() as probe:  # an address nothing answers at: the clock's old one
+            probe.bind(('127.0.0.1', 0))
+            old = f'http://127.0.0.1:{probe.getsockname()[1]}'
+        found = {}
+        patcher = mock.patch.object(live, 'relocate', side_effect=lambda *a, **k: found.get('url'))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        rig = Rig(self, model='ultra', address=old)
+        found['url'] = rig.url
+        for _ in range(40):
+            rig.clock.advance(rig.poll)
+            rig.clock.settle()
+            if rig.uploads():
+                break
+        self.assertTrue(rig.uploads())  # the picture reached the clock at its new address
+        self.assertTrue(rig.thread.is_alive())

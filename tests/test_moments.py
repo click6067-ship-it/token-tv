@@ -1290,7 +1290,7 @@ class Rig:
     and so its loop, goes on that much later); `switch_off`: turning a slot off takes that long (the animation holds
     meanwhile, as for every request)."""
     def __init__(self, test, providers=('claude',), state_dir=None, poll_seconds=None, frame_ms=None, wall=False,
-                 windows=None, model='sdpro', delay=0, at=None, late=0, switch_off=0, first_copy=None):
+                 windows=None, model='sdpro', delay=0, at=None, late=0, switch_off=0, first_copy=None, address=None):
         self.test = test
         self.dir = temp_dir(test)
         own_tmp(test)  # the clock locks
@@ -1355,7 +1355,7 @@ class Rig:
             accounts.append({'key': key, 'alias': alias, 'provider': provider, 'email': f'{provider}@example.com',
                              'snapshot_file': str(self.dir / 'readings.json')})
         self.write(now)
-        self.config = {'accounts': accounts, 'device_url': self.url, 'display_style': 'arcade', 'update_check': False}
+        self.config = {'accounts': accounts, 'device_url': address or self.url, 'display_style': 'arcade', 'update_check': False}
         self.poll = poll_seconds or 60
         if poll_seconds:
             self.config['poll_seconds'] = poll_seconds
