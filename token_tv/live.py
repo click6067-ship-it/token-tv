@@ -347,6 +347,16 @@ def session_choice(value):
     return {'enabled': False, 'style': 'list'}
 
 
+def from_this_computer(client_address):
+    """Whether a request came from this computer: a loopback address over TCP, or the state folder's socket."""
+    if not isinstance(client_address, tuple):
+        return True
+    try:
+        return ipaddress.ip_address(str(client_address[0]).split('%')[0]).is_loopback
+    except ValueError:
+        return False
+
+
 class DisplayPreferences:
     def __init__(self, config_path, config):
         self.path = Path(config_path)
@@ -358,8 +368,19 @@ class DisplayPreferences:
         self.changed = Wake()
         self.trouble = None  # why pictures do not reach the clock now, for the dashboard
         self.sessions = session_choice(config.get('session_screens'))
-        self.reader = SessionReader(homes_from_config(config))  # read only while the session screens are on
+        self._reader = None  # made the first time the session screens are on: off, nothing about them is looked up
         self.reading = threading.Lock()
+
+    @property
+    def reader(self):
+        """The session reader, made on first use from the config's Claude homes."""
+        if self._reader is None:
+            try:
+                homes = homes_from_config(self.config)
+            except Exception:  # noqa: BLE001 — homes that cannot be found give no sessions, never a stopped TokenTV
+                homes = []
+            self._reader = SessionReader(homes)
+        return self._reader
 
     def snapshot(self):
         with self.lock:
@@ -754,9 +775,13 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             self.reply(200, json.dumps(preferences.snapshot()).encode())
 
         def sessions_request(self):
-            """POST /display/sessions {"enabled": bool, "style": "list" | "mascot"}: the session screens, saved."""
+            """POST /display/sessions {"enabled": bool, "style": "list" | "mascot"}: the session screens, saved. From
+            this computer only, even when the dashboard is open to the network: turning them on reads its histories."""
             if preferences is None:
                 self.send_error(409, 'Display settings unavailable')
+                return
+            if not from_this_computer(self.client_address):
+                self.send_error(403, 'Session screens are chosen only from this computer')
                 return
             origin = self.headers.get('Origin')
             if origin and not same_origin(origin, self.headers.get('Host')):

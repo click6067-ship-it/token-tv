@@ -87,6 +87,14 @@ class PreferenceTests(unittest.TestCase):
         with mock.patch.object(prefs.reader, 'read', side_effect=RuntimeError('boom')):
             self.assertEqual(prefs.screens(time.time()), [])
 
+    def test_off_costs_nothing(self):
+        with mock.patch.object(live, 'homes_from_config', side_effect=RuntimeError('no such user')) as homes:
+            prefs = self.prefs()  # a home that cannot be found: no matter while the screens are off
+            self.assertEqual(prefs.screens(time.time()), [])
+            self.assertEqual(homes.call_count, 0)
+            prefs.set_sessions(True, 'list')
+            self.assertEqual(prefs.screens(time.time()), [])  # on: no sessions, and still the usual face
+
     def test_screens_only_when_on(self):
         history(self.home, time.time() - 30)
         prefs = self.prefs()
@@ -119,6 +127,17 @@ class EndpointTests(unittest.TestCase):
         with urlopen(self.root + '/display') as response:
             self.assertEqual(json.load(response)['sessions'], {'enabled': True, 'style': 'mascot'})
         self.assertEqual(load_config(self.path)['session_screens'], {'enabled': True, 'style': 'mascot'})
+
+    def test_from_another_computer_is_403(self):
+        with mock.patch.object(live, 'from_this_computer', return_value=False):
+            with self.assertRaises(HTTPError) as caught:
+                post(self.root, b'{"enabled": true, "style": "list"}')
+        self.assertEqual(caught.exception.code, 403)
+        self.assertNotIn('session_screens', load_config(self.path))
+        self.assertTrue(live.from_this_computer(('127.0.0.1', 5000)))
+        self.assertTrue(live.from_this_computer(('::1', 5000, 0, 0)))
+        self.assertFalse(live.from_this_computer(('192.168.1.50', 5000)))
+        self.assertFalse(live.from_this_computer(('not an address', 5000)))
 
     def test_bad_requests_are_refused(self):
         for body in (b'{"enabled": "yes", "style": "list"}', b'{"enabled": true}', b'{"enabled": true, "style": "grid"}',

@@ -251,6 +251,15 @@ class ClassifyTests(unittest.TestCase):
             self.assertEqual(homes_from_config({}), [default])
         with mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': '~/elsewhere'}):
             self.assertEqual(homes_from_config({}), [Path('~/elsewhere').expanduser()])
+        real = Path.expanduser
+
+        def expand(path):  # ~nosuchuser on Linux and macOS: no such home
+            if str(path).startswith('~nosuchuser'):
+                raise RuntimeError('Could not determine home directory.')
+            return real(path)
+        with mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': '~nosuchuser'}), mock.patch.object(Path, 'expanduser', expand):
+            self.assertEqual(homes_from_config({'accounts': [{'provider': 'claude', 'source_home': '~/a'}]}),
+                             [Path('~/a').expanduser()])
 
 
 class ReaderTests(unittest.TestCase):

@@ -276,13 +276,19 @@ def elapsed_label(seconds):
 
 def homes_from_config(config):
     """The default Claude home ($CLAUDE_CONFIG_DIR, else ~/.claude), where everyday sessions are, and the home of every
-    Claude account in the config (a login TokenTV keeps for itself reads usage only, but it may be the one in use)."""
-    homes = [Path(os.environ.get('CLAUDE_CONFIG_DIR') or '~/.claude').expanduser()]
-    for account in config.get('accounts') or []:
-        if isinstance(account, dict) and account.get('provider') == 'claude' and account.get('source_home'):
-            home = Path(str(account['source_home'])).expanduser()
-            if home not in homes:
-                homes.append(home)
+    Claude account in the config (a login TokenTV keeps for itself reads usage only, but it may be the one in use).
+    A home that cannot be found (~someone with no such home) is left out."""
+    wanted = [os.environ.get('CLAUDE_CONFIG_DIR') or '~/.claude']
+    wanted += [str(a['source_home']) for a in config.get('accounts') or []
+               if isinstance(a, dict) and a.get('provider') == 'claude' and a.get('source_home')]
+    homes = []
+    for text in wanted:
+        try:
+            home = Path(text).expanduser()
+        except RuntimeError:  # ~someone with no such home: nothing to read there
+            continue
+        if home not in homes:
+            homes.append(home)
     return homes
 
 
