@@ -8,7 +8,7 @@
 
 <p align="center"><a href="https://click6067-ship-it.github.io/token-tv/collection/"><img src="https://raw.githubusercontent.com/click6067-ship-it/token-tv/main/docs/images/real-reactions.gif" width="360" alt="A real TokenTV clock playing sample scenes at 2.5x speed: Clawd goes on trial when Claude runs rm -rf, a ghost floats by when it deletes a file, it turns its back when you swear and raises a hand when Claude needs permission; then the usage limits"></a></p>
 
-Turn a ~$5 AliExpress clock (GeekMagic SmallTV) into pixel pets for Claude Code and Codex. They react to your agents and keep your usage limits in sight. No firmware flashing.
+Turn a ~$5 AliExpress clock (GeekMagic SmallTV) into pixel pets for Claude Code and Codex. They react to your agents and keep your usage limits in sight. No firmware flashing. [Which clock to buy](https://github.com/click6067-ship-it/token-tv/blob/main/docs/hardware-compatibility.md#buying-a-clock)
 
 **See every scene:** [the collection](https://click6067-ship-it.github.io/token-tv/collection/), a few still sealed.  
 **Try it:** [live demo](https://click6067-ship-it.github.io/token-tv/) or `npx token-tv demo`, no clock or login needed.  
@@ -24,4 +24,4 @@ Turn a ~$5 AliExpress clock (GeekMagic SmallTV) into pixel pets for Claude Code 
 **Secret scenes:** some only at certain hours, some almost never.
 
 *Cuteness is a feature.* Ideas and PRs welcome.  
-**More:** [video](https://youtube.com/shorts/FN5DLILYiI0) · [TokenTV in the wild](https://github.com/click6067-ship-it/token-tv/blob/main/docs/in-the-wild.md) · [which clock to buy](https://github.com/click6067-ship-it/token-tv/blob/main/docs/hardware-compatibility.md#buying-a-clock)
+**More:** [video](https://youtube.com/shorts/FN5DLILYiI0) · [TokenTV in the wild](https://github.com/click6067-ship-it/token-tv/blob/main/docs/in-the-wild.md)

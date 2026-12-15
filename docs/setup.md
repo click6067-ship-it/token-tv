@@ -119,7 +119,7 @@ or **New**. Likes are counted by hand before releases, so the list says when the
 <summary><b>Hardware</b></summary>
 
 - A GeekMagic **SmallTV** 240×240 Wi-Fi clock whose stock firmware has a photo album page: the **SD_PRO**
-  (the author's receipt shows ₩5,650, a Korean AliExpress discount; prices vary by region) or the
+  (the author's $5 AliExpress clock) or the
   **SmallTV-Ultra** (checked by contributors). No other device has been checked.
 - Any always-on machine on the same network with the official CLIs you use, signed in, and Node
   (or Python 3.11+).

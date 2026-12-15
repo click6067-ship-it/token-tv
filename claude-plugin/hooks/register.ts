@@ -525,7 +525,7 @@ async function findTokenTV($: any) {
 }
 
 // A path from the root of a drive: /…, C:\… or C:/…, or \\server\share.
-function absolute(path: unknown): path is string {
+function absolute(path: unknown): boolean {
   return typeof path === 'string' && /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(path)
 }
 
@@ -618,20 +618,20 @@ function judged(source: string, depth = 0): Kinds {
   const marks = new Uint8Array(pipes.n)
   for (const command of commands) {
     const found = unwrapped(command.words)
-    if (found && SQL.has(found.name)) marks[command.pipe] |= CLIENT | (HASH_COMMENTS.has(found.name) ? HASH : 0)
-    if (command.words.some(saysDrop) || command.input.some(saysDrop)) marks[command.pipe] |= DROPS
+    if (found && SQL.has(found.name)) marks[command.pipe]! |= CLIENT | (HASH_COMMENTS.has(found.name) ? HASH : 0)
+    if (command.words.some(saysDrop) || command.input.some(saysDrop)) marks[command.pipe]! |= DROPS
     judge(found, kinds, depth)
   }
   const texts = new Map<number, string[]>()
   for (const command of commands) {
-    if ((marks[command.pipe] & (CLIENT | DROPS)) !== (CLIENT | DROPS)) continue
+    if ((marks[command.pipe]! & (CLIENT | DROPS)) !== (CLIENT | DROPS)) continue
     let parts = texts.get(command.pipe)
     if (!parts) texts.set(command.pipe, (parts = []))
     for (const word of command.words) parts.push(given(word))
     for (const text of command.input) parts.push(text)
   }
   for (const [pipe, parts] of texts) {
-    if (drops(parts.map((text) => sqlRead(text, (marks[pipe] & HASH) !== 0)))) kinds.risky = true
+    if (drops(parts.map((text) => sqlRead(text, (marks[pipe]! & HASH) !== 0)))) kinds.risky = true
   }
   return kinds
 }
@@ -716,7 +716,7 @@ function judge(found: Found | undefined, kinds: Kinds, depth: number) {
   }
   if (SHELLS.has(name)) {
     const at = args.findIndex((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a))
-    if (at >= 0 && typeof args[at + 1] === 'string') either(judged(args[at + 1], depth + 1))
+    if (at >= 0 && typeof args[at + 1] === 'string') either(judged(args[at + 1]!, depth + 1))
     return
   }
   if (name === 'eval') return either(judged(args.join(' '), depth + 1))
@@ -727,7 +727,7 @@ function judge(found: Found | undefined, kinds: Kinds, depth: number) {
   }
   if (name === 'find') {
     for (let k = 0; k < args.length; k++) {
-      const a = args[k]
+      const a = args[k]!
       if (a === '-delete') kinds.deletes = true
       else if (a === '-fprintf') k += 2
       else if (FIND_VALUED.has(a) || /^-newer[aBcmt]{2}$/.test(a)) k++ // (its value, whatever it says)
@@ -758,7 +758,7 @@ function judge(found: Found | undefined, kinds: Kinds, depth: number) {
 
 function git(args: string[], kinds: Kinds) {
   let k = 0
-  while (k < args.length && args[k].startsWith('-')) k += GIT_VALUED.has(args[k]) ? 2 : 1 // git's own options
+  while (k < args.length && args[k]!.startsWith('-')) k += GIT_VALUED.has(args[k]!) ? 2 : 1 // git's own options
   const sub = args[k]
   const opts = options(args.slice(k + 1))
   if (sub === 'push') {
@@ -786,7 +786,7 @@ function options(args: string[]) {
   for (const a of args) {
     if (ended || a === '-' || !a.startsWith('-')) operands.push(a)
     else if (a === '--') ended = true
-    else if (a.startsWith('--')) long.add(a.slice(2).split('=')[0])
+    else if (a.startsWith('--')) long.add(a.slice(2).split('=')[0]!)
     else for (const c of a.slice(1)) short.add(c)
   }
   return { short, long, operands }
@@ -801,7 +801,7 @@ function unwrapped(words: string[]): Found | undefined {
   let k = 0
   let fed = false
   for (let guard = 0; guard < 32 && k < words.length; guard++) {
-    const word = words[k]
+    const word = words[k]!
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || PREFIXES.has(word)) {
       k++
       continue
@@ -811,15 +811,15 @@ function unwrapped(words: string[]): Found | undefined {
     if (!wrapper) break
     fed ||= name === 'xargs'
     k++
-    while (k < words.length && words[k].startsWith('-') && words[k] !== '-') {
-      const opt = words[k++]
+    while (k < words.length && words[k]!.startsWith('-') && words[k] !== '-') {
+      const opt = words[k++]!
       if (opt === '--') break
       if (wrapper.looks?.test(opt)) return undefined
       if (wrapper.takes.includes(opt)) k++
     }
     k += wrapper.operands
   }
-  return k < words.length ? { words: k ? words.slice(k) : words, fed, name: basename(words[k]) } : undefined
+  return k < words.length ? { words: k ? words.slice(k) : words, fed, name: basename(words[k]!) } : undefined
 }
 
 function basename(word: string) {
@@ -963,7 +963,7 @@ function parse(source: string, at: { i: number }, stop: string, out: Command[], 
       }
       let op = c
       at.i++
-      while (at.i < source.length && op.length < 3 && '<>&|-'.includes(source[at.i])) op += source[at.i++]
+      while (at.i < source.length && op.length < 3 && '<>&|-'.includes(source[at.i]!)) op += source[at.i++]
       route = op === '<<' || op === '<<-' ? 'heredoc' : op === '<<<' ? 'herestring' : 'file'
       strip = op === '<<-'
     } else {

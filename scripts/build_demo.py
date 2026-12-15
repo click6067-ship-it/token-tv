@@ -18,9 +18,9 @@ from token_tv.sample import snapshot  # noqa: E402
 from token_tv.catalog import payload as theme_payload  # noqa: E402
 
 REPO = 'https://github.com/click6067-ship-it/token-tv'
-META = '''<meta name="description" content="Your AI limits, on a tiny desk clock. Claude and Codex usage, several accounts, no firmware flashing. Grok CLI budget is experimental.">
+META = '''<meta name="description" content="See your Claude and Codex usage limits on a $5 AliExpress clock. Track several accounts at a glance. Grok CLI budget is experimental.">
 <meta property="og:title" content="TokenTV · Live demo">
-<meta property="og:description" content="Your AI limits, on a tiny desk clock. Claude and Codex · multiple accounts · no flashing.">
+<meta property="og:description" content="See your Claude and Codex usage limits on a $5 AliExpress clock.">
 <meta property="og:image" content="{site}/og.png">
 <meta property="og:url" content="{site}/">
 <meta name="twitter:card" content="summary_large_image">'''
@@ -37,7 +37,7 @@ COLLECTION_STYLE = '''<style id="collection-entry-style">
 .demo-collection{display:flex;align-items:center;justify-content:space-between;gap:20px;margin:18px 0;padding:22px;border:1px solid var(--line-2);border-left:4px solid var(--codex);border-radius:var(--radius-control);background:var(--panel);color:var(--ink)}
 .demo-collection h2{font:700 25px/1.2 var(--font-label);font-style:normal;letter-spacing:0;margin:5px 0 8px;overflow-wrap:anywhere;min-width:0}
 .demo-collection p:last-child{margin:0;color:var(--ink-2);font:400 14px/1.5 var(--font-body)}
-.demo-collection .primary{display:inline-flex;justify-content:center;align-items:center;flex-shrink:0;min-height:48px;padding:12px 20px;text-decoration:none;white-space:nowrap;font:700 16px/1.3 var(--font-label)}
+.demo-collection .primary{display:inline-flex;justify-content:center;align-items:center;flex-shrink:0;min-height:48px;width:auto;margin-bottom:0;padding:12px 20px;text-decoration:none;white-space:nowrap;font:700 16px/1.3 var(--font-label)}
 .demo-collection .primary:active{transform:translateY(1px)}
 @media(max-width:700px){.demo-collection{align-items:stretch;flex-direction:column;gap:16px;padding:18px}.demo-collection .primary{width:100%;font-size:15px}}
 </style>'''
