@@ -1,13 +1,85 @@
-/* Hallmark · macrostructure: Marquee Hero · genre: playful · theme: product arcade
- * Audience: everyday AI coders. Use: see the physical pet, then set it up.
- * Pre-emit critique: P5 H5 E4 S5 R5 V4. Additive approval draft; no existing site changes.
+/* TokenTV landing · design tokens (fixed 2026-12-13, before any hero was drawn)
+ * Every colour is lifted from the clock's own pixels (token_tv/readout.py, arcade.py), not from a theme:
+ *   night = the readout panel (#0b0d13) · moon = the Arcade moon (#eee4be) · ink = the readout text (#e2e6ee)
+ *   mute = the readout's small labels (#808aa0) · clawd = Clawd's body (#d97757) · left = a battery cell (#4cc98c)
+ * Three faces, one job each: what the clock says is set in its own 5 x 7 letters; what the page tells you, in Literata;
+ * what a terminal shows, and the page's own small print (captions, labels, controls), in Commit Mono.
+ * Signature element: the readout — a word the clock can really say, in the clock's alphabet, in Clawd's colour,
+ * driven by the scene the clock on the page is playing. It always sits with a clock, under it or beside it.
  */
+@font-face { font-family: "TokenTV 5x7"; src: url("assets/fonts/tokentv-5x7.woff2") format("woff2"); font-display: block; }
+@font-face { font-family: "Literata"; src: url("assets/fonts/literata-opsz.woff2") format("woff2"); font-weight: 380 700; font-display: swap; }
+@font-face { font-family: "Commit Mono"; src: url("assets/fonts/commit-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+
 :root {
-  --color-paper:#f0eee7; --color-ink:#242521; --color-muted:#64645b;
-  --color-line:#d2d0c5; --color-accent:#9a482b; --color-button:#262925;
-  --color-button-ink:#f5f3ed; --color-focus:#9a482b; --color-hover:#41463e;
-  --font-display:'Courier New',Courier,monospace;
-  --font-body:Arial,Helvetica,sans-serif;
-  --space-xs:8px; --space-sm:16px; --space-md:24px; --space-lg:40px; --space-xl:64px;
-  --radius:8px; --rule:1px solid var(--color-line);
+  /* colour — six, all from the clock */
+  --color-night: oklch(16% 0.013 270);      /* page ground: the readout's own panel, rgb(11 13 19) = #0b0d13 = oklch(15.98% 0.0132 270.5) */
+  --color-desk: oklch(21% 0.014 270);       /* a surface one step up from the ground */
+  --color-line: oklch(32% 0.02 270);        /* hairlines, the unlit cells */
+  --color-moon: oklch(91.7% 0.051 95);      /* narration: the Arcade moon */
+  --color-ink: oklch(92.4% 0.012 265);      /* the readout's own text */
+  --color-mute: oklch(69% 0.035 266);       /* small labels, lifted a little from #808aa0 for 6.8:1 */
+  --color-clawd: oklch(67.2% 0.131 39);     /* the one accent: Clawd */
+  --color-clawd-hot: oklch(74% 0.14 42);    /* Clawd on hover / under the lens */
+  --color-left: oklch(75.1% 0.143 159);     /* what is left: a battery cell */
+  --color-focus: oklch(91.7% 0.051 95);
+
+  /* the night laid over a photograph so type can be read on it, and the glass of the screen */
+  --scrim-95: oklch(13% 0.013 270 / 0.95);
+  --scrim-85: oklch(13% 0.013 270 / 0.85);
+  --scrim-60: oklch(13% 0.013 270 / 0.6);
+  --scrim-0: oklch(13% 0.013 270 / 0);
+  --glass-shade: oklch(10% 0.02 270 / 0.55);
+  --gloss-hi: oklch(98% 0.012 95 / 0.09);    /* the glass: a glint of the moon's white, an edge of the night */
+  --gloss-0: oklch(98% 0.012 95 / 0);
+  --gloss-edge: oklch(8% 0.013 270 / 0.34);
+  --gloss-clear: oklch(8% 0.013 270 / 0);
+  --spill-rest: 120 110 100;                /* the screen's light on the desk before the first frame is read */
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+
+  /* type */
+  --font-clock: "TokenTV 5x7", "Commit Mono", monospace;
+  --font-text: "Literata", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-mono: "Commit Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --cell: 0.125em;                           /* one clock pixel at the current clock font-size */
+  --text-3xs: 0.6875rem;                     /* a name under a small picture, nothing else */
+  --text-2xs: 0.75rem;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text-md: 1.125rem;
+  --text-lede: 1.25rem;
+  --text-lg: 1.375rem;
+  --text-xl: clamp(1.75rem, 1.2rem + 2.2vw, 2.75rem);
+  --text-display: clamp(2.5rem, 1.1rem + 5.6vw, 5.75rem);
+  --clock-sm: 16px;                          /* clock letters only at 8n px: whole pixels per cell */
+  --clock-md: 24px;
+  --clock-lg: 48px;
+  --clock-lg-tight: 40px;                    /* the pinned word where its column is too narrow for ten letters at 48 */
+  --clock-xl: 96px;
+
+  /* space — a 4 pt scale; sections do not share one padding */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px;
+  --space-7: 48px; --space-8: 72px; --space-9: 112px; --space-10: 168px;
+  --measure: 34rem;                          /* about 60 characters of the text size */
+  --measure-sm: 29rem;                       /* the same for small text */
+  --measure-xs: 26rem;                       /* and for the smallest */
+  --thumb: 120px;                            /* a screen shown at half size */
+  --moons: 250px;                            /* the five-moon strip at one page pixel per clock pixel */
+  --dot-sm: 5px;                             /* the square that marks a point: on a leader line, in a list */
+  --dot-md: 9px;                             /* and the one that marks a stop on the wire */
+  --focus-gap: 3px;                          /* between a control and its focus ring */
+  --gutter: clamp(20px, 5vw, 72px);
+  --page: 1440px;                            /* past this width the text stops moving out; the photographs keep going */
+  --edge: max(var(--gutter), calc((100vw - var(--page)) / 2 + var(--gutter)));
+
+  /* shape — pixels are square, the shell is not */
+  --radius-screen: 0px;                      /* a screen never gets round corners */
+  --radius-shell: 9%;                        /* the cube's own corner, as a share of its side */
+  --radius-chip: 6px;
+
+  /* motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-1: 140ms; --dur-2: 320ms; --dur-3: 720ms;
 }

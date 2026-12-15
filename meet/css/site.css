@@ -1,0 +1,483 @@
+/* Hallmark · route: custom (bespoke) · macrostructure: bespoke, one clock on a desk (what the terminal does, what the clock says) · tone: deadpan, playful · anchor hue: 39 (Clawd)
+ * theme: custom · vibe: "night desk, one lit pixel screen, facts said flat"
+ * paper oklch(16% 0.013 270) · accent oklch(67.2% 0.131 39) · display: TokenTV 5x7 (the clock's own letters) · text: Literata · mono: Commit Mono
+ * axes: dark / pixel display over a roman serif / warm
+ * nav: masthead with four destinations · footer: colophon
+ * pre-emit critique: P5 H4 E4 S5 R4 V4
+ * slop test: 56/58 · open by design: 38 (the mono face also sets small print, labels and controls), 44a (the hero's statement is anchored low)
+ * measured 2026-12-14 (out/gates/): sloplint 1 of 11, left as it is: purple-gradient reads the night scrims' hue, 270,
+ *   which is the clock's own panel colour #0b0d13 (chroma 0.013; hue 225 as HSL) · text on photographs AA at 17 window sizes · layout clean at 35
+ * Tokens live in ../tokens.css; nothing below names a colour or a typeface directly.
+ */
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; overflow-x: clip; }
+html { background: var(--color-night); color: var(--color-moon); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: var(--space-5); }
+body { font-family: var(--font-text); font-size: var(--text-md); line-height: 1.55; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+img, canvas, video { display: block; }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.22em; }
+a:hover { text-decoration-thickness: 2px; }
+button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+.nb { white-space: nowrap; } /* a flag is never broken between its two hyphens */
+b { font-weight: 600; }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: var(--focus-gap); }
+::selection { background: var(--color-clawd); color: var(--color-night); }
+
+.skip { position: absolute; left: var(--space-4); top: var(--space-4); z-index: 30; padding: var(--space-2) var(--space-4); background: var(--color-moon); color: var(--color-night); font-family: var(--font-mono); font-size: var(--text-xs); text-decoration: none; transform: translateY(-400%); }
+.skip:focus { transform: none; }
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- type ---------- */
+.clock-type { font-family: var(--font-clock); font-weight: 400; line-height: 1; letter-spacing: 0; text-transform: uppercase; font-synthesis: none; -webkit-font-smoothing: none; }
+h1 { font-weight: 520; line-height: 1.04; letter-spacing: -0.018em; text-wrap: balance; overflow-wrap: anywhere; min-width: 0; }
+h2 { font-size: var(--text-xl); font-weight: 520; line-height: 1.1; letter-spacing: -0.014em; text-wrap: balance; max-width: 21ch; overflow-wrap: anywhere; min-width: 0; }
+h3 { font-size: var(--text-lg); font-weight: 560; line-height: 1.25; letter-spacing: -0.006em; }
+.lede { margin-top: var(--space-5); max-width: var(--measure); font-size: var(--text-lede); line-height: 1.45; color: var(--color-ink); }
+.small { max-width: var(--measure-sm); font-size: var(--text-sm); line-height: 1.5; color: var(--color-mute); }
+.lede__how { display: block; margin-top: var(--space-3); max-width: var(--measure-sm); font-size: var(--text-sm); line-height: 1.5; color: var(--color-mute); } /* how to work what follows, said before it */
+
+/* ---------- the command ---------- */
+.cmd { display: inline-grid; grid-template-columns: minmax(0, 1fr) auto; max-width: 100%; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.4; color: var(--color-ink); background: var(--glass-shade); border: 1px solid var(--color-line); border-radius: var(--radius-chip); }
+.cmd code { font: inherit; padding: var(--space-3) var(--space-4); white-space: nowrap; overflow-x: auto; }
+.cmd code::before { content: "$ "; color: var(--color-mute); }
+.cmd--bare code::before { content: none; }
+.cmd--long code { white-space: normal; overflow-wrap: anywhere; }
+.cmd button { min-width: calc(6ch + 2 * var(--space-4)); padding: 0 var(--space-4); color: var(--color-night); background: var(--color-moon); border: 0; border-radius: 0 calc(var(--radius-chip) - 1px) calc(var(--radius-chip) - 1px) 0; cursor: pointer; white-space: nowrap; transition: background-color var(--dur-1) var(--ease-out); }
+.cmd button:hover { background: var(--color-ink); }
+.cmd button:active { transform: translateY(1px); }
+.cmd button[data-state="copied"] { background: var(--color-left); }
+.cmd button[data-state="failed"] { background: var(--color-clawd-hot); }
+/* a long command wraps; its button keeps the height of one line */
+.cmd--long button { align-self: start; padding-block: var(--space-3); border-radius: 0 calc(var(--radius-chip) - 1px) 0 var(--radius-chip); }
+@media (max-width: 480px) { .cmd button { min-width: 0; padding-inline: var(--space-3); } }
+@media (max-width: 360px) { .cmd { font-size: var(--text-xs); } }
+
+/* ---------- a photograph with a live screen in it ---------- */
+.plate { position: absolute; inset: 0; overflow: clip; background: var(--color-night); }
+.plate img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: var(--at-x, 50%) var(--at-y, 50%); }
+/* An aimed plate keeps its screen where it is told, whatever shape the plate takes: --to-x and --to-y say where the middle
+   of the screen goes, --fit-w and --fit-h the most of the plate it may fill. The photograph still covers the plate.
+   --ar, --scr-* describe the photograph: its proportions, and where and how big the screen is in it. */
+.plate--far { --ar: 1.5; --scr-x: 0.5877; --scr-y: 0.5129; --scr-w: 0.257; --scr-h: 0.247; }
+.plate--tall { --ar: 0.66667; --scr-x: 0.5175; --scr-y: 0.6343; --scr-w: 0.3112; --scr-h: 0.2965; }
+@supports (width: 1cqw) {
+  .plate--aim { container-type: size; }
+  .plate--aim img {
+    --w: max(calc(var(--to-x) / var(--scr-x) * 100cqw), calc((1 - var(--to-x)) / (1 - var(--scr-x)) * 100cqw),
+             calc(var(--ar) * var(--to-y) / var(--scr-y) * 100cqh), calc(var(--ar) * (1 - var(--to-y)) / (1 - var(--scr-y)) * 100cqh),
+             min(calc(var(--fit-h) / var(--scr-h) * 100cqh), calc(var(--fit-w) / var(--scr-w) * 100cqw)));
+    inset: auto; left: calc(var(--to-x) * 100cqw - var(--scr-x) * var(--w)); top: calc(var(--to-y) * 100cqh - var(--scr-y) * var(--w) / var(--ar));
+    width: var(--w); height: calc(var(--w) / var(--ar));
+  }
+}
+/* the film lies over the band of the photograph it was made from; its top and bottom edges fade into the photograph */
+.plate .film { position: absolute; left: 0; top: 0; object-fit: fill; pointer-events: none; opacity: 0; transition: opacity var(--dur-3) var(--ease-out);
+  -webkit-mask-image: linear-gradient(180deg, transparent, var(--color-night) 8%, var(--color-night) 92%, transparent);
+  mask-image: linear-gradient(180deg, transparent, var(--color-night) 8%, var(--color-night) 92%, transparent); }
+.plate .film.is-on { opacity: 1; }
+.plate .screen, .plate .gloss { position: absolute; left: 0; top: 0; width: 240px; height: 240px; transform-origin: 0 0; }
+.plate .gloss { pointer-events: none; background: linear-gradient(118deg, var(--gloss-hi), var(--gloss-0) 34%), radial-gradient(120% 120% at 50% 50%, var(--gloss-clear) 62%, var(--gloss-edge)); }
+.plate .spill { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, rgb(var(--glow, var(--spill-rest))), transparent); mix-blend-mode: plus-lighter; opacity: var(--glow-a, 0.2); filter: blur(14px); transition: opacity var(--dur-3) var(--ease-out); }
+
+/* ---------- hero: one photograph, the statement set low on its dark side, the clock's words under the clock ---------- */
+.hero { position: relative; isolation: isolate; overflow: clip; display: grid; min-height: max(92svh, 620px);
+  /* The photograph always covers the hero's height. It covers the width too unless the window is wide: then it stops
+     short on the left, where the night takes over, so the cube never outgrows the window. From the photograph's width and
+     left edge the cube's edge and the screen's are worked out, and the type is kept clear of both.
+     The cube stands on its caption: the photograph is set so that the cube's base (77.5% down it) meets the caption's top,
+     as far as it can be without the photograph's own edge coming into the hero. */
+  --plate-w: max(min(100vw, 155svh), 138svh, 930px);
+  --plate-x: max(calc((100vw - var(--plate-w)) * 0.68), calc(100vw - var(--plate-w)));
+  --cube-left: calc(var(--plate-x) + 0.4596 * var(--plate-w));
+  --screen-left: calc(var(--plate-x) + 0.551 * var(--plate-w));
+  --room: calc(var(--cube-left) - var(--edge) - var(--space-5));
+  --word: clamp(32px, 5.4svh, 48px); /* the caption's clock letters, by the height of the window */
+  --caption: calc(1.2 * var(--text-xs) + 2 * var(--space-2) + 1.4 * var(--text-md) + var(--space-1) + 1.125 * var(--word)); /* its three lines */ }
+@supports (width: round(down, 10px, 8px)) { .hero { --word: clamp(32px, round(down, 5.4svh, 8px), 48px); } } /* clock letters only at whole pixels per cell: 32, 40 or 48 */
+.stage { position: absolute; inset: 0; z-index: -3; }
+.hero .plate img { inset: auto; left: var(--plate-x); top: min(0px, max(calc(100% - var(--plate-w) / 1.5), calc(100% - var(--space-6) - var(--caption) - 0.51667 * var(--plate-w)))); width: var(--plate-w); height: calc(var(--plate-w) / 1.5); }
+@media (min-aspect-ratio: 31/20) { .hero .plate img { -webkit-mask-image: linear-gradient(90deg, transparent, var(--color-night) 18%); mask-image: linear-gradient(90deg, transparent, var(--color-night) 18%); }
+  /* the film is as wide as the photograph here, so it fades in from the left the same way, and at its top and bottom as everywhere */
+  .hero .plate .film { -webkit-mask-image: linear-gradient(90deg, transparent, var(--color-night) 18%), linear-gradient(180deg, transparent, var(--color-night) 8%, var(--color-night) 92%, transparent); -webkit-mask-composite: source-in;
+    mask-image: linear-gradient(90deg, transparent, var(--color-night) 18%), linear-gradient(180deg, transparent, var(--color-night) 8%, var(--color-night) 92%, transparent); mask-composite: intersect; } }
+.hero > .scrim { position: absolute; inset: 0; z-index: -2; pointer-events: none; background:
+  linear-gradient(90deg, var(--scrim-85) 0%, var(--scrim-60) 24%, var(--scrim-0) 46%),
+  linear-gradient(0deg, var(--scrim-95) 0%, var(--scrim-0) 36%),
+  linear-gradient(180deg, var(--scrim-60) 0%, var(--scrim-0) 18%); }
+.grain { position: absolute; inset: 0; z-index: -1; opacity: 0.08; pointer-events: none; background-image: var(--grain); }
+
+.mast { position: absolute; inset: 0 0 auto 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); padding: var(--space-5) var(--edge); }
+.mast__name { padding: var(--space-2) 0; font-size: var(--clock-sm); color: var(--color-moon); text-decoration: none; }
+.mast__links { display: flex; gap: var(--space-5); font-family: var(--font-mono); font-size: var(--text-xs); }
+.mast__links a { padding: var(--space-2) 0; color: var(--color-ink); text-decoration: none; white-space: nowrap; }
+.mast__links a:hover { color: var(--color-moon); text-decoration: underline; }
+
+.hero__copy { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; min-width: 0; padding: calc(var(--space-8) + var(--space-5)) var(--edge) var(--space-6); }
+.say { max-width: calc(var(--room) + var(--space-5)); } /* never under the cube */
+/* three lines wherever the room beside the cube allows them: the longest of the three is about ten of its own ems */
+.say h1 { font-size: clamp(2.25rem, min(1.1rem + 2.9vw, 7.4svh, calc((var(--room) + var(--space-5)) / 10.4)), 4.25rem); }
+.sub { margin-top: var(--space-4); max-width: 31rem; line-height: 1.5; color: var(--color-ink); }
+.start { display: grid; justify-items: start; gap: var(--space-3); max-width: 100%; margin-top: var(--space-6); }
+.start__note { max-width: calc(var(--room) + var(--space-5)); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-ink); }
+.start__note code { font-size: 1em; color: var(--color-moon); }
+.start__note span { display: block; text-wrap: pretty; } /* one line for the way in without a clock, one for what a clock costs */
+.start__note a { white-space: nowrap; }
+
+/* What the clock is saying now: under the clock, from its screen's left edge to the cube's right one (or a little further
+   when the cube is small). The rail is the six scenes, the lit part the one playing; its two controls end the same line. */
+.live { position: absolute; left: var(--screen-left); bottom: var(--space-6); width: min(max(calc(0.299 * var(--plate-w)), 24rem), calc(100vw - var(--screen-left) - var(--gutter))); container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-5); align-items: center; }
+.live__bar { grid-area: 1 / 1; display: flex; gap: var(--space-1); }
+.live__bar i { position: relative; flex: 1; height: 2px; background: var(--color-line); }
+.live__bar i.is-on::before { content: ""; position: absolute; inset: 0; background: var(--color-clawd); transform-origin: 0 50%; animation: fill var(--loop, 4.2s) linear var(--since, 0s) both; }
+.live.is-held .live__bar i.is-on::before { animation: none; } /* someone is at the controls: the scene stays, the line stays full */
+.is-paused .live__bar i.is-on::before { animation-play-state: paused; }
+@keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.live__say { grid-area: 2 / 1 / auto / -1; min-width: 0; }
+.cause { font-size: var(--text-md); line-height: 1.4; color: var(--color-ink); white-space: nowrap; }
+.cause code, .row__cause code { font-size: 0.84em; color: var(--color-moon); }
+.readout { color: var(--color-clawd); line-height: 1.125; }
+.hero .readout { margin-top: var(--space-1); white-space: nowrap; font-size: var(--word); }
+.readout.is-new { animation: relight var(--dur-1) steps(2, jump-none) both; }
+@keyframes relight { from { opacity: 0; } to { opacity: 1; } }
+.steps { grid-area: 1 / 2; display: flex; gap: var(--space-5); }
+.steps button { padding: var(--space-2) 0; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.2; color: var(--color-ink); background: none; border: 0; cursor: pointer; white-space: nowrap; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.22em; transition: color var(--dur-1) var(--ease-out); }
+.steps button:hover { color: var(--color-moon); text-decoration-thickness: 2px; }
+.steps button:active { transform: translateY(1px); }
+.steps__pause { min-width: 5ch; text-align: left; } /* Pause and Play take the same room */
+/* a narrow caption: the cause a size down, the first control by its first word */
+@container (max-width: 380px) {
+  .cause { font-size: var(--text-sm); }
+  .steps { gap: var(--space-4); }
+  .steps__more { display: none; }
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .hero .stage { transform-origin: 68% 56%; animation: dolly linear both; animation-timeline: view(); animation-range: exit 0% exit 100%; }
+    @keyframes dolly { to { transform: scale(1.07); } }
+    .is-paused .hero .stage { animation-play-state: paused; } /* Pause holds this too: scrolling no longer moves the photograph */
+  }
+}
+
+@media (max-width: 640px) { .mast__links a:not(.keep) { display: none; } }
+
+/* A wide window too short for the statement to sit low (a phone on its side): the statement starts under the masthead, so
+   the command is in the first screen, and the hero is no taller than the cube needs to stand on its caption. */
+@media (min-width: 700.01px) and (max-height: 520px) {
+  .hero { min-height: 552px; }
+  .mast { padding-block: var(--space-4); }
+  .hero__copy { justify-content: flex-start; padding-top: calc(var(--space-8) + var(--space-2)); }
+  .sub__more { display: none; }
+  .start { margin-top: var(--space-5); }
+}
+@media (min-width: 700.01px) and (max-height: 400px) { .sub { display: none; } }
+
+/* A window taller than it is wide, or a narrow one: the page stacks. What this is, then the clock, then what the clock is
+   saying, then the rest and the command.
+   --u is the one length the stack is cut from: the photograph is 1.95u tall and the cube in it 0.64u, whatever the window. */
+@media (max-aspect-ratio: 1/1), (max-width: 700px) {
+  .hero, .close { --u: max(min(100vw, 50svh), 77vw); }
+  .hero .plate img, .close .plate img { inset: auto 0 0 0; width: 100%; height: calc(1.95 * var(--u)); object-position: 48.3% 100%; -webkit-mask-image: none; mask-image: none; }
+
+  .hero { min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto calc(0.64 * var(--u) + var(--space-5)) auto auto auto; }
+  .mast { padding-block: var(--space-4); }
+  .hero__copy, .say { display: contents; }
+  .say h1, .sub, .start, .live { position: relative; z-index: 1; grid-column: 1; margin-inline: var(--edge); }
+  .say h1 { grid-row: 1; max-width: 40rem; padding-top: var(--space-8); font-size: clamp(1.75rem, 8.2vw, 2.75rem); }
+  .stage { position: relative; inset: auto; grid-column: 1; grid-row: 1 / 3; margin-bottom: calc(-0.38 * var(--u)); transform-origin: 50% 72%; }
+  .stage::after { content: ""; position: absolute; inset: auto 0 0 0; height: calc(0.41 * var(--u)); pointer-events: none; background: linear-gradient(0deg, var(--color-night) 0%, var(--scrim-95) 40%, var(--scrim-60) 74%, var(--scrim-0) 100%); }
+  .hero > .scrim { background: linear-gradient(180deg, var(--scrim-60) 0%, var(--scrim-0) 14%); }
+  .hero { --word: clamp(24px, 8.75vw, 40px); }
+  @supports (width: round(down, 10px, 8px)) { .hero { --word: clamp(24px, round(down, 8.75vw, 8px), 40px); } }
+  .live { grid-row: 3; inset: auto; width: auto; margin-top: var(--space-2); }
+  .sub { grid-row: 4; max-width: 34rem; margin-top: var(--space-4); }
+  .start { grid-row: 5; margin-top: var(--space-5); margin-bottom: var(--space-5); }
+  .start__note { max-width: none; }
+}
+/* The command stays in the first screen. On a short phone the second sentence waits further down the page, on a shorter
+   one both do; so they do in a window nearly as wide as it is tall, where the cube takes most of the height. */
+@media (max-aspect-ratio: 1/1) and (max-height: 700px), (max-width: 700px) and (max-height: 700px) { .sub__more { display: none; } }
+@media (max-aspect-ratio: 1/1) and (max-height: 600px), (max-aspect-ratio: 1/1) and (min-aspect-ratio: 5/6) and (max-height: 930px) { .sub { display: none; } }
+@media (max-aspect-ratio: 1/1) and (min-aspect-ratio: 5/6) and (max-height: 930px) { .start { margin-top: var(--space-4); } }
+@media (max-width: 480px) {
+  .sub { font-size: var(--text-sm); }
+  .cmd code { padding-inline: var(--space-3); }
+  .start { justify-items: stretch; }
+  .start .cmd { display: grid; }
+}
+
+/* ---------- the line under the hero ---------- */
+.figline { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-6); padding: var(--space-4) var(--edge); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-mute); border-bottom: 1px solid var(--color-line); }
+.figline a { color: var(--color-ink); white-space: nowrap; }
+
+/* ---------- scenes: the list scrolls, the clock stays ---------- */
+.scenes { --object-w: 44vw; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--object-w)); }
+.scenes__text { padding: var(--space-9) var(--space-8) var(--space-8) var(--edge); min-width: 0; }
+.rows { margin-top: var(--space-7); border-top: 1px solid var(--color-line); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-5); align-items: baseline; width: 100%; padding: var(--space-5) 0; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--color-line); cursor: pointer; }
+.row:disabled { cursor: auto; }
+/* what happened is told in the text face; only what is typed is set in the terminal's */
+.row__cause { line-height: 1.35; color: var(--color-ink); transition: color var(--dur-1) var(--ease-out); }
+.row__say { display: flex; flex-direction: row-reverse; align-items: baseline; gap: var(--space-3); white-space: nowrap; }
+.row__word { font-size: var(--clock-md); color: var(--color-mute); transition: color var(--dur-1) var(--ease-out); }
+.row__n { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-mute); }
+.row__line { grid-column: 1 / -1; max-width: 31rem; font-size: var(--text-sm); line-height: 1.5; color: var(--color-mute); transition: color var(--dur-1) var(--ease-out); }
+.row__line code { font-size: 0.86em; }
+.row:enabled:hover .row__line { color: var(--color-ink); }
+.row:active .row__word { transform: translateY(1px); }
+.row[aria-pressed="true"] .row__cause, .row[aria-pressed="true"] .row__line { color: var(--color-moon); }
+.row[aria-pressed="true"] .row__word { color: var(--color-clawd); }
+.scenes .small { margin-top: var(--space-6); }
+
+.scenes__object { position: sticky; top: max(0px, calc((100svh - 1.6 * var(--object-w)) / 2)); align-self: start; height: min(100svh, calc(1.6 * var(--object-w))); overflow: clip; isolation: isolate; }
+.scenes__object .plate { --at-x: 72%; --at-y: 50%; --to-x: 0.46; --to-y: 0.44; --fit-w: 0.56; --fit-h: 0.44; } /* the cube ends above the word under it */
+.scenes__object::before, .scenes__object::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.scenes__object::before { background: linear-gradient(90deg, var(--color-night), var(--scrim-0) 30%); }
+.scenes__object::after { background: linear-gradient(0deg, var(--color-night) 0%, var(--scrim-95) 6%, var(--scrim-0) 38%); }
+/* a window taller than that: the photograph ends inside it, so its top goes dark as well */
+@media (max-aspect-ratio: 142/100) { .scenes__object::before { background: linear-gradient(90deg, var(--color-night), var(--scrim-0) 30%), linear-gradient(180deg, var(--color-night), var(--scrim-0) 18%); } }
+.object__word { position: absolute; z-index: 2; left: var(--space-7); right: var(--space-5); bottom: var(--space-8); font-size: var(--clock-lg); white-space: nowrap; color: var(--color-clawd); } /* its foot stays above the Pause switch fixed in the corner */
+@media (max-width: 1000px) { .object__word { font-size: var(--clock-lg-tight); } } /* ten letters (OBJECTION!) inside a column of 44vw */
+
+/* a narrow window: the clock is pinned to the top and the list runs under it. The clock's word is in the row being read,
+   so nothing is set under the pinned clock */
+@media (max-width: 900px) and (min-height: 520.01px), (max-width: 900px) and (orientation: portrait) {
+  .scenes { grid-template-columns: minmax(0, 1fr); --pin-h: clamp(180px, max(30svh, 28vw), 400px); } /* the pinned photograph's height */
+  .scenes__text { display: contents; }
+  .scenes__text > * { margin-inline: var(--edge); }
+  .scenes__text > h2 { order: 1; margin-top: var(--space-8); }
+  .scenes__text > .lede { order: 2; margin-bottom: var(--space-6); }
+  .scenes__object { order: 3; z-index: 3; top: 0; height: auto; background: var(--color-night); border-bottom: 1px solid var(--color-line); }
+  .scenes__text > .rows { order: 4; margin-top: 0; border-top: 0; }
+  .row { scroll-margin-top: calc(var(--pin-h) + var(--space-7)); } /* a row reached by keyboard stops below the pinned clock */
+  .scenes__text > .small { order: 5; margin-bottom: var(--space-8); }
+  .scenes__object .plate { position: relative; inset: auto; height: var(--pin-h); --at-x: 62%; --to-x: 0.6; --to-y: 0.5; --fit-w: 0.5; --fit-h: 0.7; }
+  .scenes__object::before, .scenes__object::after { content: none; }
+  .object__word { display: none; }
+}
+/* a short window: the word under the cube is set smaller */
+@media (max-height: 560px) { .object__word { left: var(--space-5); right: var(--space-4); font-size: var(--clock-md); } }
+/* a phone on its side: too short to pin anything above the list, so the two columns stay, tightened */
+@media (max-width: 900px) and (max-height: 520px) and (orientation: landscape) {
+  .scenes__text { padding: var(--space-7) var(--space-5) var(--space-7) var(--edge); }
+  .scenes__object .plate { --to-x: 0.5; }
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .row__say { justify-self: start; flex-direction: row; }
+}
+@media (max-width: 480px) {
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .row__say { justify-self: start; flex-direction: row; }
+}
+
+/* ---------- the real one ---------- */
+.real { padding: var(--space-9) var(--edge) var(--space-9); }
+.real__grid { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--space-7); align-items: start; margin-top: var(--space-7); }
+.real video, .real figure img { width: 100%; height: auto; }
+.real video { aspect-ratio: 1; background: var(--color-desk); }
+.real figcaption { margin-top: var(--space-3); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-mute); }
+.real figcaption button { margin-left: var(--space-2); padding: 0; font: inherit; color: var(--color-ink); text-decoration: underline; text-underline-offset: 0.22em; background: none; border: 0; cursor: pointer; }
+.real figcaption button:hover { color: var(--color-moon); }
+.real figcaption button:active { transform: translateY(1px); }
+.real__more { max-width: var(--measure); margin-top: var(--space-6); color: var(--color-ink); }
+.real__links, .close__links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); margin-top: var(--space-4); font-family: var(--font-mono); font-size: var(--text-sm); }
+.real__links a, .close__links a { white-space: nowrap; }
+@media (max-width: 900px) { .real { padding-top: var(--space-8); padding-bottom: var(--space-8); } .real__grid { grid-template-columns: minmax(0, 1fr); } .real__film { max-width: 26rem; } }
+
+/* ---------- limits: the readout, enlarged ---------- */
+.limits { padding: var(--space-8) var(--edge) var(--space-9); }
+.strip { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); max-width: 1200px; margin-top: var(--space-7); }
+@supports (width: round(down, 10px, 8px)) { .strip { width: round(down, 100%, 240px); } } /* whole clock pixels: 3, 4 or 5 page pixels each */
+.strip__notes { display: contents; }
+.strip__crop { grid-column: 1 / -1; grid-row: 2; aspect-ratio: 240 / 70; overflow: clip; border: 1px solid var(--color-line); }
+.strip__crop img { width: 100%; height: auto; margin-top: -70.8333%; image-rendering: pixelated; }
+.strip__note { position: relative; font-size: var(--text-sm); line-height: 1.45; color: var(--color-ink); }
+.strip__note b { display: block; color: var(--color-moon); }
+.strip__note::before { content: ""; position: absolute; width: 1px; height: var(--space-5); background: var(--color-mute); }
+.strip__note::after { content: ""; position: absolute; width: var(--dot-sm); height: var(--dot-sm); margin-left: calc((1px - var(--dot-sm)) / 2); background: var(--color-clawd); }
+.strip__note--who { grid-column: 1 / 11; grid-row: 1; padding-bottom: calc(var(--space-5) + var(--space-2)); }
+.strip__note--who::before { left: 30%; bottom: 0; }
+.strip__note--who::after { left: 30%; bottom: calc(-1 * var(--dot-sm)); }
+.strip__note--left { grid-column: 1 / 11; grid-row: 3; padding-top: calc(var(--space-5) + var(--space-2)); }
+.strip__note--left::before { left: 45%; top: 0; }
+.strip__note--left::after { left: 45%; top: calc(-1 * var(--dot-sm)); }
+.strip__note--reset { grid-column: 15 / -1; grid-row: 3; padding-top: calc(var(--space-5) + var(--space-2)); }
+.strip__note--reset::before { left: 45%; top: 0; }
+.strip__note--reset::after { left: 45%; top: calc(-1 * var(--dot-sm)); }
+.facts { max-width: 1200px; margin-top: var(--space-8); border-top: 1px solid var(--color-line); }
+.facts > div { display: grid; grid-template-columns: minmax(0, 10fr) minmax(0, 14fr); gap: var(--space-2) var(--space-5); padding: var(--space-4) 0; border-bottom: 1px solid var(--color-line); }
+.facts dt { font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.9; color: var(--color-mute); }
+.facts dd { max-width: var(--measure); color: var(--color-ink); }
+@media (max-width: 700px) {
+  .limits { padding-top: var(--space-7); padding-bottom: var(--space-8); }
+  .strip { display: block; width: auto; }
+  .strip__notes { display: grid; gap: var(--space-4); margin-top: var(--space-5); }
+  .strip__note { grid-column: auto; grid-row: auto; padding: 0; }
+  .strip__note::before, .strip__note::after { content: none; }
+  .facts > div { grid-template-columns: minmax(0, 1fr); }
+  .facts dt { line-height: 1.5; }
+}
+
+/* ---------- pets: five screens on a shelf, and one gauge read five times ---------- */
+.pets { padding: var(--space-8) var(--edge) var(--space-9); }
+.pets__head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-6) var(--space-7); align-items: end; }
+.moons { width: calc(2 * var(--moons)); } /* two page pixels to the clock's one */
+.moons img { width: 100%; height: auto; image-rendering: pixelated; outline: 1px solid var(--color-line); }
+.moons figcaption { display: grid; gap: var(--space-2); margin-top: var(--space-2); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-mute); }
+.moons__marks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); text-align: center; color: var(--color-ink); }
+.petrow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-5); margin-top: var(--space-7); }
+.pet__screen { position: relative; aspect-ratio: 1; background: var(--color-desk); }
+.pet__screen img, .pet__screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.petrow h3 { margin-top: var(--space-4); font-size: var(--clock-sm); font-weight: 400; color: var(--color-moon); }
+.petrow p { margin-top: var(--space-2); font-size: var(--text-sm); line-height: 1.45; color: var(--color-ink); }
+.pets .small { margin-top: var(--space-7); }
+@media (max-width: 1100px) {
+  .pets__head { grid-template-columns: minmax(0, 1fr); }
+  .petrow { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6) var(--space-5); }
+}
+@media (max-width: 640px) {
+  .pets { padding-top: var(--space-7); padding-bottom: var(--space-8); }
+  .moons { width: var(--moons); max-width: 100%; }
+  .petrow { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+  .petrow li { display: grid; grid-template-columns: var(--thumb) minmax(0, 1fr); column-gap: var(--space-4); align-content: start; }
+  .pet__screen { grid-row: 1 / span 2; }
+  .petrow h3 { margin-top: var(--space-1); }
+}
+
+/* ---------- faces: pick one, it goes on the desk ---------- */
+.faces { display: grid; grid-template-columns: minmax(0, 42vw) minmax(0, 1fr); }
+.faces__desk { position: relative; min-height: 46rem; overflow: clip; isolation: isolate; }
+.faces__desk .plate { --at-x: 56%; --at-y: 60%; --to-x: 0.5; --to-y: 0.47; --fit-w: 0.5; --fit-h: 0.42; }
+.faces__desk::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(270deg, var(--color-night) 0%, var(--scrim-0) 26%), linear-gradient(0deg, var(--scrim-85) 0%, var(--scrim-0) 26%); }
+.faces__now { position: absolute; z-index: 2; left: var(--edge); bottom: var(--space-7); font-size: var(--clock-md); color: var(--color-clawd); }
+.faces__text { align-self: center; min-width: 0; padding: var(--space-9) var(--edge) var(--space-9) var(--space-7); }
+.facelist { container-type: inline-size; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-5) var(--space-3); margin-top: var(--space-6); }
+.facelist button { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); width: 100%; padding: 0; text-align: left; background: none; border: 0; cursor: pointer; }
+.facelist button:disabled { cursor: auto; }
+.facelist img { width: 100%; height: auto; outline: 1px solid var(--color-line); outline-offset: 0; transition: outline-color var(--dur-1) var(--ease-out); }
+.facelist span { min-height: 2.6em; font-family: var(--font-mono); font-size: var(--text-3xs); line-height: 1.3; color: var(--color-mute); transition: color var(--dur-1) var(--ease-out); }
+/* the longest name is sixteen letters. Where five cells that wide fit side by side every name keeps to one line;
+   where they do not, a name may take a second line, and every name keeps room for one */
+@container (min-width: 640px) { .facelist span { min-height: 0; font-size: var(--text-2xs); white-space: nowrap; } }
+.facelist button:enabled:hover img { outline-color: var(--color-mute); }
+.facelist button:enabled:hover span { color: var(--color-ink); }
+.facelist button:active img { transform: translateY(1px); }
+.facelist button[aria-pressed="true"] img { outline: 2px solid var(--color-clawd); }
+.facelist button[aria-pressed="true"] span { color: var(--color-moon); }
+.faces .small { margin-top: var(--space-6); }
+@media (max-width: 900px) {
+  .faces { grid-template-columns: minmax(0, 1fr); padding-top: var(--space-8); }
+  .faces__text { display: contents; }
+  .faces__text > * { margin-inline: var(--edge); }
+  .faces__text > h2 { order: 1; }
+  .faces__text > .lede { order: 2; }
+  .faces__desk { order: 3; min-height: 0; height: clamp(300px, max(54svh, 42vw), 560px); margin-top: var(--space-6); }
+  .faces__desk .plate { --to-y: 0.55; --fit-h: 0.54; }
+  .faces__text > .facelist { order: 4; margin-top: var(--space-5); }
+  .faces__text > .small { order: 5; margin-bottom: var(--space-8); }
+  .faces__desk::after { background: linear-gradient(0deg, var(--color-night) 0%, var(--scrim-0) 26%), linear-gradient(180deg, var(--scrim-85) 0%, var(--scrim-0) 30%); }
+  .faces__now { top: var(--space-4); bottom: auto; }
+}
+@media (max-width: 640px) {
+  .faces__text > .facelist { display: flex; gap: var(--space-3); margin-inline: 0; padding: var(--space-1) var(--edge) var(--space-3); overflow-x: auto; scroll-padding-inline: var(--edge); }
+  .facelist li { flex: 0 0 calc(var(--thumb) + var(--space-3)); }
+  .facelist span { min-height: 0; font-size: var(--text-2xs); white-space: nowrap; }
+}
+
+/* ---------- how: three stops, and what goes from each to the next ---------- */
+.how { padding: var(--space-9) var(--edge) var(--space-9); }
+.how h2 { max-width: none; }
+.how { container-type: inline-size; --gap: var(--space-7); --hop: calc((100cqw - 2 * var(--gap)) / 3 + var(--gap)); } /* one hop = from one stop to the next */
+.wire { margin-top: calc(var(--thumb) + var(--space-8)); }
+.wire__stops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); border-top: 1px solid var(--color-line); }
+.wire__stops li { position: relative; padding-top: var(--space-5); }
+.wire__stops li::before { content: ""; position: absolute; left: 0; top: calc((var(--dot-md) + 1px) / -2); width: var(--dot-md); height: var(--dot-md); background: var(--color-moon); }
+.wire__stops li > p:not(.wire__sends) { margin-top: var(--space-2); max-width: 22rem; color: var(--color-ink); }
+/* what each stop sends sits on the wire half-way to the next one: numbers and moments as far as TokenTV, one picture from
+   there on. Both stay in sight; each slides out from its stop once, when the diagram is first seen */
+.wire__sends { position: absolute; left: 0; bottom: calc(100% + var(--space-4)); transform: translateX(calc(var(--hop) / 2 - 50%)); }
+.wire__sends--text { padding: var(--space-2) var(--space-3); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-ink); white-space: nowrap; background: var(--glass-shade); border: 1px solid var(--color-line); border-radius: var(--radius-chip); }
+.wire__sends--picture { width: var(--thumb); height: var(--thumb); outline: 1px solid var(--color-line); }
+.wire--armed .wire__sends { opacity: 0; }
+.wire--armed.is-seen .wire__sends { opacity: 1; animation: arrive var(--dur-3) var(--ease-out) backwards; }
+.wire--armed.is-seen .wire__sends--picture { animation-delay: var(--dur-2); }
+.is-paused .wire--armed .wire__sends { opacity: 1; animation: none; } /* motion paused: they are simply there */
+@keyframes arrive { from { transform: translateX(var(--space-5)); opacity: 0; } }
+.never { display: grid; gap: var(--space-3); margin-top: var(--space-8); margin-left: var(--hop); max-width: 40rem; color: var(--color-ink); }
+.never li { position: relative; padding-left: var(--space-5); }
+.never li::before { content: ""; position: absolute; left: 0; top: 0.65em; width: var(--dot-sm); height: var(--dot-sm); background: var(--color-mute); }
+@media (max-width: 800px) {
+  .how { padding-top: var(--space-8); padding-bottom: var(--space-8); }
+  .wire { margin-top: var(--space-7); }
+  .wire__stops { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); border-top: 0; border-left: 1px solid var(--color-line); }
+  .wire__stops li { padding: 0 0 0 var(--space-5); }
+  .wire__stops li::before { left: calc((var(--dot-md) + 1px) / -2); top: 0.5em; }
+  .wire .wire__sends, .wire--armed.is-seen .wire__sends { position: static; transform: none; animation: none; opacity: 1; margin-top: var(--space-4); }
+  .wire__sends--text { display: inline-block; }
+  .never { margin-left: 0; margin-top: var(--space-7); }
+}
+
+/* ---------- install ---------- */
+.install { padding: var(--space-9) var(--edge) var(--space-8); --num: 3rem; } /* the column the numbers stand in */
+.todo { max-width: 62rem; margin-top: var(--space-7); border-top: 1px solid var(--color-line); counter-reset: step; }
+.todo > li { display: grid; grid-template-columns: var(--num) minmax(0, 1fr); padding: var(--space-6) 0 var(--space-7); border-bottom: 1px solid var(--color-line); counter-increment: step; }
+/* the list's own number, set like the step's heading; the list already says it to a screen reader */
+.todo > li::before { content: counter(step) "."; content: counter(step) "." / ""; font-size: var(--text-lg); font-weight: 560; line-height: 1.25; color: var(--color-mute); }
+.todo__what { display: grid; gap: var(--space-3); min-width: 0; }
+.todo__what > p { max-width: var(--measure); color: var(--color-ink); }
+.todo__what > .codes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); max-width: none; }
+.codes .or { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-mute); }
+.aside { max-width: var(--measure); margin-top: var(--space-6); margin-left: var(--num); color: var(--color-ink); }
+@media (max-width: 700px) {
+  .install { padding-top: var(--space-8); padding-bottom: var(--space-7); --num: 2rem; }
+  .aside { margin-left: 0; }
+}
+
+/* ---------- the fine print, set a size down ---------- */
+.fine { padding: var(--space-8) var(--edge) var(--space-10); }
+.fine .facts { margin-top: var(--space-7); }
+.fine .facts dd { max-width: var(--measure-sm); font-size: var(--text-sm); line-height: 1.55; }
+@media (max-width: 900px) { .fine { padding-top: var(--space-7); padding-bottom: var(--space-9); } }
+
+/* ---------- the last frame ---------- */
+.close { position: relative; isolation: isolate; overflow: clip; display: grid; align-items: end; min-height: max(84svh, 560px); }
+.close .plate { z-index: -3; --at-x: 68%; --at-y: 40%; }
+.close > .scrim { position: absolute; inset: 0; z-index: -2; background:
+  linear-gradient(90deg, var(--scrim-85) 0%, var(--scrim-60) 26%, var(--scrim-0) 48%),
+  linear-gradient(0deg, var(--scrim-95) 0%, var(--scrim-0) 30%),
+  linear-gradient(180deg, var(--color-night) 0%, var(--scrim-0) 22%); }
+.close__copy { max-width: 40rem; margin-inline: var(--edge); padding: var(--space-9) 0 var(--space-8); }
+.close .readout { margin: 0 0 var(--space-5); font-size: var(--clock-lg); }
+.close .lede { margin-bottom: var(--space-6); }
+.close__links { margin-top: var(--space-5); }
+@media (max-aspect-ratio: 1/1), (max-width: 700px) {
+  .close { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto calc(1.12 * var(--u)); align-items: start; min-height: 0; }
+  .close__copy { grid-row: 1; max-width: none; padding: var(--space-8) 0 0; }
+  .close .plate { position: relative; inset: auto; grid-row: 2; align-self: stretch; z-index: -3; }
+  .close .plate img { bottom: calc(-0.11 * var(--u)); }
+  .close > .scrim { inset: auto 0 0 0; height: calc(1.12 * var(--u)); background: linear-gradient(180deg, var(--color-night) 0%, var(--scrim-0) 26%), linear-gradient(0deg, var(--scrim-85) 0%, var(--scrim-0) 14%); }
+}
+
+/* ---------- colophon ---------- */
+.colophon { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5) var(--space-7); padding: var(--space-7) var(--edge) var(--space-8); font-size: var(--text-xs); line-height: 1.6; color: var(--color-mute); border-top: 1px solid var(--color-line); }
+.colophon p { max-width: var(--measure-xs); }
+@media (max-width: 700px) { .colophon { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- one switch for everything that moves ---------- */
+.motion { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: 20; padding: var(--space-2) var(--space-3); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.4; color: var(--color-ink); background: var(--scrim-95); border: 1px solid var(--color-line); border-radius: var(--radius-chip); cursor: pointer; white-space: nowrap; transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out); }
+.motion:hover { color: var(--color-moon); border-color: var(--color-mute); }
+.motion:active { transform: translateY(1px); }
+@media (max-width: 480px) { .motion__more { display: none; } }
+
+/* ---------- motion off ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+  .readout.is-new, .live__bar i.is-on::before { animation: none; }
+  .wire--armed .wire__sends, .wire--armed.is-seen .wire__sends { opacity: 1; animation: none; }
+  .plate .spill { transition: none; }
+  .motion, .steps__pause { display: none; }
+}
