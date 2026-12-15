@@ -113,6 +113,29 @@ class HoldStateTests(unittest.TestCase):
         self.prefs.hold_screen(2, self.now)
         self.assertEqual(self.prefs.held_view(self.now), ('face',))  # the last key pressed
 
+    def test_a_key_is_kept_when_a_hold_lets_go_meanwhile(self):
+        real = self.prefs.screens
+
+        def screens(now):  # an old hold lets go (its session left) while the key reads
+            found = real(now)
+            with self.prefs.lock:
+                self.prefs.hold_count += 1
+            return found
+        self.prefs.screens = screens
+        self.prefs.hold_screen(2, self.now)
+        self.assertEqual(self.prefs.held_payload(True), {'screen': 2, 'title': 'Alpha'})
+
+    def test_a_style_change_while_a_key_reads_is_no_off(self):
+        real = self.prefs.screens
+
+        def screens(now):
+            found = real(now)
+            self.prefs.set_sessions(True, 'mascot')
+            return found
+        self.prefs.screens = screens
+        self.prefs.hold_screen(2, self.now)
+        self.assertEqual(self.prefs.held_payload(True), {'screen': 2, 'title': 'Alpha'})
+
     def test_the_number_is_the_place_on_the_clock(self):
         a, b = self.prefs.screens(self.now)
         self.prefs.on_clock([b, a])  # the loop on the clock (drawn before the order changed)
@@ -269,6 +292,13 @@ class ClockHoldTests(unittest.TestCase):
         status, body = self.post(rig, '/display/show', {'screen': 2})
         self.assertEqual(status, 200)
         self.assertEqual(body['held'], {'screen': 2, 'title': 'Alpha'})  # screen 2 on the clock: Alpha
+
+    def test_after_holding_the_face_a_session_key_still_works(self):
+        rig = self.rig()
+        self.assertEqual(self.post(rig, '/display/show', {'screen': 1})[0], 200)
+        rig.clock.settle()
+        status, body = self.post(rig, '/display/show', {'screen': 2})
+        self.assertEqual((status, body['held']), (200, {'screen': 2, 'title': 'Alpha'}))
 
     def test_a_key_while_a_redraw_waits_still_goes_at_once(self):
         rig = self.rig()
