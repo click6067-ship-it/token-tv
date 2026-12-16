@@ -78,19 +78,24 @@ PLAIN = str.maketrans({'→': '->', '←': '<-', '⇒': '=>', '—': '-', '–':
 
 
 def _say(text, font):
-    """(text, font) to draw `text` in: `font` when it has every letter, else the first fallback that has them all.
-    With none, the letters it lacks are '?', and a text with no letter it has is left out (''): a row of '????'
-    says nothing, while the count and the bar still do."""
+    """(text, font) to draw `text` in: `font` when it has every letter, else the fallback that has the most of the
+    letters it lacks (the first such), with only those none of them has as '?' (Korean and an emoji: the Korean in a
+    Korean font, the emoji '?'). With no fallback for any, a text with no letter `font` has is left out (''): a row
+    of '????' says nothing, while the count and the bar still do."""
     text = ' '.join(str(text).translate(PLAIN).split())
     missing = [c for c in text if not _has(font, c)]
     if not missing:
         return text, font
+    best, covered = font, 0
     for other in _fallbacks(getattr(font, 'size', 20), BUNDLED_FALLBACK, SYSTEM_FONTS):
-        if all(_has(other, c) for c in missing):
-            return text, other
-    if len(missing) == len(text.replace(' ', '')):
+        has = sum(_has(other, c) for c in missing)
+        if has > covered:
+            best, covered = other, has
+        if has == len(missing):
+            break
+    if not covered and len(missing) == len(text.replace(' ', '')):
         return '', font
-    return ''.join(c if _has(font, c) else '?' for c in text), font
+    return ''.join(c if _has(best, c) else '?' for c in text), best
 
 
 def _fit(draw, text, font, width):

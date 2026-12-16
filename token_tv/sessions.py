@@ -136,6 +136,7 @@ class _Transcript:
         self.path = Path(path)
         self.offset = 0  # bytes read so far, up to the end of a whole line
         self.plan, self.tools, self.last = _Plan(), _TaskTools(), None  # last: which list changed last
+        self.hidden = False  # a finished list a new request put away (its tasks kept, should one open again)
         self.title, self.activity, self.turn_ended = None, None, False
         self.running = set()  # tool_use ids still working (no result yet)
 
@@ -159,8 +160,8 @@ class _Transcript:
         if kind == 'user' and _prompt(entry, raw if isinstance(raw, str) else content):
             self.running.clear()
             listed = self.chosen()
-            if listed and all(t[1] == 'completed' for t in listed):  # a new request: that list is over
-                self.plan.tasks, self.tools.tasks, self.last = [], {}, None
+            if listed and all(t[1] == 'completed' for t in listed):  # a new request: that list is over, out of sight
+                self.hidden = True
         for block in content:
             if not isinstance(block, dict):
                 continue
@@ -172,7 +173,7 @@ class _Transcript:
                 if name not in WAITS_FOR_USER:
                     self.running.add(use_id)
                 if name.endswith('update_plan') and self.plan.apply(data):
-                    self.last = 'plan'
+                    self.last, self.hidden = 'plan', False
                 elif name == 'TaskCreate':
                     self.tools.creating.add(use_id)
                 elif name == 'TaskUpdate':
@@ -184,14 +185,14 @@ class _Transcript:
                 self.running.discard(use_id)
                 result = entry.get('toolUseResult')
                 if isinstance(result, dict) and self.tools.created(use_id, result.get('task')):
-                    self.last = 'tools'
+                    self.last, self.hidden = 'tools', False
                 failed = bool(block.get('is_error')) or isinstance(result, dict) and result.get('success') is False
-                if self.tools.answered(use_id, failed):
-                    self.last = 'tools'
+                if self.tools.answered(use_id, failed):  # (a task of a put-away list reopened: it shows again)
+                    self.last, self.hidden = 'tools', False
 
     def log(self):
         return SessionLog(path=str(self.path), project=self.path.parent.name, title=self.title,
-                          tasks=tuple(Task(t, s) for t, s in self.chosen()), last_activity=self.activity,
+                          tasks=() if self.hidden else tuple(Task(t, s) for t, s in self.chosen()), last_activity=self.activity,
                           turn_ended=self.turn_ended, tool_running=bool(self.running) and not self.turn_ended)
 
 
