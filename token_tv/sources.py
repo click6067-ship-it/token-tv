@@ -125,7 +125,8 @@ class RPC:
 
 def load_config(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if set(data) - {"accounts", "device_url", "poll_seconds", "font", "display_style", "update_check", "device_frame_ms"}:
+    if set(data) - {"accounts", "device_url", "poll_seconds", "font", "display_style", "update_check", "device_frame_ms",
+                     "session_screens"}:
         raise ValueError("Unsupported configuration field")
     if not isinstance(data.get("update_check", True), bool):
         raise ValueError("update_check is true or false")
