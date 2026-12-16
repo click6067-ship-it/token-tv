@@ -196,6 +196,12 @@ h1{margin:0;font:600 48px/1.04 var(--font-display);letter-spacing:-.03em;color:v
 .lcd img{display:block;width:100%;height:auto;aspect-ratio:1;image-rendering:pixelated}
 .clock-panel label,.get-services legend{display:block;margin-bottom:8px;font:700 10px/1 var(--font-label);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3)}
 .clock-panel select{width:100%;margin-bottom:10px}
+.clock-panel .field-label{margin:4px 0 8px;font:700 10px/1 var(--font-label);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3)}
+.session-seg{display:flex;margin-bottom:12px}
+.session-seg .control{flex:1;justify-content:center;border-radius:0;margin-left:-1px}
+.session-seg .control:first-child{margin-left:0;border-radius:var(--radius-control) 0 0 var(--radius-control)}
+.session-seg .control:last-child{border-radius:0 var(--radius-control) var(--radius-control) 0}
+.session-seg .control[aria-pressed=true]{position:relative;color:var(--ink);background:var(--panel-2);border-color:var(--ink-2);box-shadow:inset 0 -2px 0 var(--accent,var(--ink-2))}
 .primary{width:100%;margin-bottom:12px}
 [data-theme] .control.primary{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:800;text-shadow:none}
 .primary:hover:not(:disabled){filter:brightness(1.08)}

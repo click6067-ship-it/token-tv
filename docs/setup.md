@@ -101,6 +101,45 @@ with one window shows only that row; one with no reading says why (LOGIN, NO DAT
 Like the other still faces it shows no agent moments: those are Arcade's.
 </details>
 
+<details>
+<summary><b>Working sessions on the clock</b></summary>
+
+<br>
+
+For Claude Code sessions you leave working on their own: under **Clock display**, set **Working sessions** to
+**List** or **Mascot** (it starts **Off**) and the clock plays your face, then a screen for each session at work, then
+your face again. It works with every face. Each screen shows the
+session's name, how many of its tasks are done, the one in progress and what is left, in the **List** style (the
+whole checklist) or the **Mascot** style (Clawd, a dot per task, what it is doing and what is left). Preview them
+with `token-tv demo` (`demo-sessions-*.png`, sample data).
+
+A session gets a screen while it has a task list with tasks left and did something in the last ten minutes; a
+command still running counts for up to eleven (a build at Bash's ten-minute limit), and a subagent at work counts as
+the session doing something. One with tasks left whose turn ended, or that has said nothing for that long (waiting at
+a permission prompt, say), counts as stopped: a red `STOPPED`
+band with how long ago, first in the loop and ten seconds on screen instead of six, for up to fifteen minutes after it
+last did something. A finished one says `DONE` for ten minutes, until a new request starts. Three sessions at most;
+the face alone when there are none. Times move in ten-minute steps, so time passing alone sends the clock nothing. A
+raised hand or another moment of an agent's goes on at once, not after the session screens.
+
+TokenTV reads the task lists from each session's own history, `<home>/projects/*/*.jsonl` in the default Claude home
+(`$CLAUDE_CONFIG_DIR`, else `~/.claude`) and in the home folder of every Claude account in the config: only those
+files, only to draw the picture, written nowhere else (a picture with session screens is not kept in the state
+folder). They are turned on and off from this computer only: a dashboard opened to the network (`--host`) previews
+the face without them and cannot switch them. Sessions in the cloud are not on this computer and do not show. Text in
+another script (Korean, Chinese, Cyrillic...) draws in a font that has it: the bundled Manrope or one of the
+computer's own; with none, the title is left out and the count and bar remain. Agent moments of their own (a wait, a bow, a pet) and one-off scenes keep their loop to
+themselves.
+
+**Hold one screen with a key.** Each screen's corner shows its number: the face is 1, the sessions 2, 3 and so on.
+`token-tv show 2` holds screen 2 of the loop the clock is playing, at once (the screen's corner says `HOLD`), and
+keeps to that session even when the loop's order changes; `token-tv show 1` holds the face; `token-tv show 0` brings the loop back from the start.
+Bind them to keys: on Windows the [AutoHotkey example](../examples/hotkeys) uses Right Ctrl + Right Shift + a number;
+on a Mac a Shortcuts action, on Linux your desktop's shortcuts or `xbindkeys`, each running `token-tv show N`. TokenTV
+never watches the keyboard, and takes these only from this computer. While a session is held, agent moments and
+one-off scenes wait for 0; a held session that finishes or stops counting lets go by itself.
+</details>
+
 ## Make it yours
 
 **Start with a working face.** No clock, login or fork needed: run the

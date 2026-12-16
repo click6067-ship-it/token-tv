@@ -262,12 +262,56 @@ def demo(args):
             big = Image.open(io.BytesIO(image)).resize((240 * args.scale,) * 2, Image.Resampling.NEAREST)
             big.save(out / f'demo-{style}@{args.scale}x.png')
         print(name)
+    from token_tv.sample import sample_sessions
+    from token_tv.session_faces import SESSION_STYLES, render_session
+    sessions = sample_sessions(time.time())
+    for style in SESSION_STYLES:
+        for n, session in enumerate(sessions, 2):  # numbered like the keys: the face is screen 1
+            name = out / f'demo-sessions-{style}{"-stopped" if session.state == "stopped" else ""}.png'
+            render_session(session, style, n, len(sessions) + 1, time.time()).save(name)
+            print(name)
     from token_tv.autostart import how
     print(f'Sample data only (DEMO). For your own usage on your clock: {how()} start')
     return 0
 
 
 PORTS = range(8787, 8797)  # the dashboard's port: the first one free, when another program has 8787
+
+
+def show(args):
+    """Hold screen `args.screen` on the clock through the TokenTV running for this config (for hotkeys: one line, and
+    exit code 1 when it did not happen)."""
+    from urllib.error import HTTPError
+    from urllib.request import ProxyHandler, Request, build_opener
+    missing = 'TokenTV is not running on this computer'
+    try:
+        url = (Path(args.config).expanduser().parent / 'state' / 'live.url').read_text(encoding='utf-8').strip()
+    except OSError:
+        print(missing)
+        return 1
+    request = Request(url.rstrip('/') + '/display/show', data=json.dumps({'screen': args.screen}).encode(),
+                      headers={'Content-Type': 'application/json'})
+    try:
+        with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
+            answer = json.loads(response.read(65536))
+            held = answer['held']
+    except HTTPError as refusal:
+        try:
+            print(json.loads(refusal.read(65536))['error'])
+        except (OSError, ValueError, KeyError, TypeError):
+            print(f'TokenTV refused: {refusal.code}')
+        return 1
+    except (OSError, ValueError, KeyError, TypeError, HTTPException):
+        print(missing)
+        return 1
+    said = ('Back to the loop' if held is None else 'Holding the face' if held['screen'] == 1 else
+            f"Holding screen {held['screen']}: {held.get('title') or 'a session'}")
+    if answer.get('status') == 'preview_only':  # a key that changes nothing on a clock says why
+        said += ' (no clock connected: nothing reaches a clock)'
+    elif answer.get('status') == 'error' or answer.get('problem'):
+        said += f" (the clock gets no pictures now: {(answer.get('problem') or {}).get('text') or 'see the dashboard'})"
+    print(said)
+    return 0
 
 
 def running(port):
@@ -788,6 +832,8 @@ def main(argv=None):
     commands.add_parser('run', parents=[config], help='start the dashboard and drive the clock',
                         add_help=False)
     commands.add_parser('notify', help="for Codex's notify setting: tell TokenTV a turn ended (docs/claude-code-mod.md)")
+    w = commands.add_parser('show', parents=[config], help='hold one screen on the clock: 1 the face, 2 and up a session, 0 the loop again')
+    w.add_argument('screen', type=int, choices=range(10), metavar='0-9')
 
     args, extra = parser.parse_known_args(argv)
     global CONFIG
@@ -808,7 +854,7 @@ def main(argv=None):
         parser.print_help()
         return 0
     return {'setup': setup, 'doctor': doctor, 'demo': demo, 'start': start, 'add': add,
-            'autostart': autostart_command, 'update': update}[args.command](args)
+            'autostart': autostart_command, 'update': update, 'show': show}[args.command](args)
 
 
 def entry():
