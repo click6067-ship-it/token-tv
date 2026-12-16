@@ -16,7 +16,7 @@ from PIL import Image
 
 from helpers import temp_dir
 from test_moments import Rig
-from token_tv import live
+from token_tv import live, session_faces
 from token_tv.arcade import gif_delays
 from token_tv.live import DisplayPreferences, handler
 from token_tv.sources import load_config
@@ -277,6 +277,24 @@ class LoopTests(unittest.TestCase):
         went = [when for when, _ in rig.played if when >= since]
         self.assertTrue(went)  # on the clock now, not as the loop with the sessions ends
         self.assertLess(went[0] - since, 1)
+
+    def test_a_raised_hand_waits_when_the_sessions_did_not_fit(self):
+        history(self.home, time.time() - 30)
+        rig = Rig(self)
+        self.switch_on(rig)
+        rig.clock.advance(3 * rig.loop(rig.showing()[0]))
+        rig.clock.settle()
+        self.assertIn(6000, gif_delays(rig.showing()[0]))  # the loop with the session on the clock
+        with mock.patch.object(session_faces, 'GIF_LIMIT', 1):  # now no session screen fits: the plain face goes
+            history(self.home, time.time() - 20, name='s2.jsonl')  # (a second session: a redraw)
+            rig.clock.advance(2 * rig.poll)
+            rig.clock.settle()
+            self.assertNotIn(6000, gif_delays(rig.showing()[0]))  # the face alone on the clock
+            rig.clock.to(rig.end_of_loop() + 1)
+            since = rig.clock.now()
+            self.assertGreater(rig.end_of_loop() - since, 1)
+            rig.say('claude.ask')
+            self.assertEqual([when for when, _ in rig.played if when >= since], [])  # its loop plays out first
 
 
 if __name__ == '__main__':

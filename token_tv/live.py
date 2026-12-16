@@ -329,14 +329,18 @@ class Wake:
             return why
 
 
-def with_sessions(image, sessions, style, now):
+def with_sessions(image, sessions, style, now, drawn=None):
     """`image` with a screen for each of `sessions` after it; `image` alone when there are none, or when drawing them
-    fails: the session screens never cost the usual face."""
+    fails: the session screens never cost the usual face. `drawn`, a list, gets the sessions that made it in."""
+    if drawn is not None:
+        drawn.clear()
     if not sessions:
         return image
     try:
-        return session_loop(image, sessions, style, now)
+        return session_loop(image, sessions, style, now, drawn)
     except Exception:  # noqa: BLE001
+        if drawn is not None:
+            drawn.clear()
         return image
 
 
@@ -1035,6 +1039,7 @@ def main(argv=None, ready=None):
 
     shown = {'at': None, 'loop': None}  # when the clock's GIF started (moments.CLOCK), and its loop on that clock
     frame_ms = config.get('device_frame_ms') or DEVICE_FRAME_MS  # an SD_PRO's pace (m1)
+    drew = {'digest': None, 'sessions': False}  # the last picture() drawn, and whether its loop has sessions
     pace = {'at': None}  # when the pace ticks in the clock's picture stand (x4): time alone sends no new picture
     readings = {'count': 0}  # usage readings taken in: a picture waiting for its loop's end is drawn again with one
     lost = {'polls': 0, 'scanned': None}  # polls in a row the clock did not answer, and when it was last looked for
@@ -1141,7 +1146,7 @@ def main(argv=None, ready=None):
             return None
         return switch_at(shown, came, moments.CLOCK.now())
 
-    def show(image, name, digest, what, receipts, where, paced, readable, sessions=False):
+    def show(image, name, digest, what, receipts, where, paced, readable):
         """Send `image` and make it the one the clock shows, its loop starting as the switch is done; `what` is the
         agent's moment in it, `paced` when its pace ticks stand, `readable` whether its readout says the thinking
         word in `what` (said()). A bow, a treat or the break is then over: it plays that one loop, and what follows
@@ -1170,7 +1175,7 @@ def main(argv=None, ready=None):
         # old slot off after the new one went on too (and every one of a full activation).
         shown['at'], wall = moments.CLOCK.now(), time.time()
         shown['loop'] = loop_seconds(image, device, frame_ms) if name == FILES[1] else None
-        shown['sessions'] = sessions  # whether its loop has session screens after the face
+        shown['sessions'] = digest == drew['digest'] and drew['sessions']  # whether the loop sent has session screens
         last_upload = (name, digest)
         pace['at'] = paced
         displayed['what'] = what
@@ -1191,17 +1196,22 @@ def main(argv=None, ready=None):
         each of `sessions` after it. Time passing alone moves no pace tick on the clock (x4): a picture that differs
         from the clock's in its ticks alone is the clock's own, its ticks where they stood; any other change draws
         them as they stand now."""
+        kept = []  # the sessions that made it into the loop (one too big for the clock leaves them out)
+
         def drawn(at):
             image = render_page(dict(snapshot, pace_at=at), 0, style, egg=egg)
-            return with_sessions(image, sessions, preferences.snapshot()['sessions']['style'], time.time())
+            return with_sessions(image, sessions, preferences.snapshot()['sessions']['style'], time.time(), kept)
         if style == 'arcade' and pace['at'] is not None and last_upload:
             image = drawn(pace['at'])
             name, digest = FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest()
             if (name, digest) == last_upload:
+                drew.update(digest=digest, sessions=bool(kept))
                 return image, name, digest, pace['at']
         at = time.time()
         image = drawn(at)
-        return image, FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest(), at
+        digest = hashlib.sha256(image).hexdigest()
+        drew.update(digest=digest, sessions=bool(kept))
+        return image, FILES[1] if image[:4] == b"GIF8" else FILES[0], digest, at
 
     def cycle(refresh=True, egg=None, came=None):
         """Read (if `refresh`: `--once`; a running TokenTV reads in read_usage), draw and upload; True once the
@@ -1262,7 +1272,7 @@ def main(argv=None, ready=None):
                         if stopping.is_set():
                             return delivered
                         continue  # a moment or a reading changed while the loop played out: draw it in
-                    show(image, name, digest, what, receipts, where, paced, readable, bool(screens))
+                    show(image, name, digest, what, receipts, where, paced, readable)
                     break
                 if what is None:  # receipts say nothing of the agents' moments
                     write_json(state_dir / "display-receipt.json", {"at": int(time.time()), "style": style, "uploads": receipts})
@@ -1373,7 +1383,7 @@ def main(argv=None, ready=None):
                 agents.shown(what, shown['at'], readable=readable)
                 continue
             try:
-                show(image, name, digest, what, [], {}, paced, readable, bool(screens))
+                show(image, name, digest, what, [], {}, paced, readable)
             except (OSError, ValueError, KeyError, HTTPException) as error:
                 agents.drop_bow()  # (a break stays due)
                 reason = problem_of(error)

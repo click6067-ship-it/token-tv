@@ -182,6 +182,14 @@ class ParseTranscriptTests(unittest.TestCase):
             log = parse_transcript(write_log(self.d, f'e{n}.jsonl', finished + [added]))
             self.assertEqual(len(log.tasks), 2, added)
 
+    def test_a_task_reopened_after_a_new_request_brings_the_list_back(self):
+        entries = create('Build', '1') + create('Ship', '2') + update('1', 'completed') + update('2', 'completed')
+        entries += [prompt(at=5)]
+        self.assertEqual(parse_transcript(write_log(self.d, 'a.jsonl', entries)).tasks, ())  # finished: hidden
+        entries += update('1', 'in_progress', at=6)  # the new request reopens one of its tasks
+        self.assertEqual(statuses(parse_transcript(write_log(self.d, 'b.jsonl', entries))),
+                         [('Build', 'in_progress'), ('Ship', 'completed')])
+
     def test_a_tool_still_running_is_known(self):
         entry, use_id = assistant('Bash', at=0, command='make')
         self.assertTrue(parse_transcript(write_log(self.d, 'a.jsonl', [entry])).tool_running)
