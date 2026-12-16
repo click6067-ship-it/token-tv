@@ -74,6 +74,10 @@ class RenderSessionTests(unittest.TestCase):
         self.assertIsNot(font, vt)
         korean = session('working', title='결제 마이그레이션', tasks=[('테스트 작성', 'in_progress')])
         blank = session('working', title=' ', tasks=[(' ', 'in_progress')])
+        with mock.patch.object(session_faces, 'SYSTEM_FONTS', ()):  # no font has both: the one with the most letters
+            text, font = _say('Миграция 🎉', vt)
+            self.assertEqual(text, 'Миграция ?')  # kept, only the emoji marked
+            self.assertIsNot(font, vt)
         with mock.patch.object(session_faces, 'SYSTEM_FONTS', ()):  # a computer with no font for it
             self.assertEqual(_say('결제 마이그레이션', vt)[0], '')  # nothing readable: left out, not '????'
             self.assertEqual(_say('Build 결제', vt)[0], 'Build ??')  # part readable: the rest marked
