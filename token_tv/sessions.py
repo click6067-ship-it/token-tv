@@ -1,0 +1,394 @@
+"""Claude Code sessions that are working, for the session screens: read from each session's own history file.
+
+Claude Code writes every session to <home>/projects/<project>/<session>.jsonl, one JSON object a line. TokenTV only
+reads those files, to draw a picture for the clock; it never writes them and reads nothing else in the home folder.
+The task list comes from the two tools that keep one: the desktop app's `update_plan` and the terminal's
+`TaskCreate` / `TaskUpdate`.
+"""
+import dataclasses
+import json
+import os
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+STATUSES = ('pending', 'in_progress', 'completed')
+
+
+@dataclass(frozen=True)
+class Task:
+    title: str
+    status: str  # one of STATUSES
+
+
+@dataclass(frozen=True)
+class SessionLog:
+    path: str
+    project: str
+    title: str | None
+    tasks: tuple[Task, ...]
+    last_activity: float | None  # epoch seconds of the last assistant or user entry
+    turn_ended: bool
+    tool_running: bool = False  # a tool call (a build, a subagent) has not answered yet
+
+
+def _when(text):
+    try:
+        return datetime.fromisoformat(str(text).replace('Z', '+00:00')).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+class _Plan:
+    """The desktop app's list: replaced whole, or moved on by `advance` and by 1-based `done` / `start`."""
+
+    def __init__(self):
+        self.tasks = []
+
+    def apply(self, data):
+        if isinstance(data.get('items'), list):
+            self.tasks = [[str(i.get('content', '')), i.get('status') if i.get('status') in STATUSES else 'pending']
+                          for i in data['items'] if isinstance(i, dict)]
+            return True
+        changed = False
+        if data.get('advance') is True:
+            at = next((n for n, t in enumerate(self.tasks) if t[1] == 'in_progress'), None)
+            if at is not None:
+                self.tasks[at][1] = 'completed'
+                order = self.tasks[at + 1:] + self.tasks[:at]  # the next one after it, else the first one left
+                upcoming = next((t for t in order if t[1] == 'pending'), None)
+                if upcoming is not None:
+                    upcoming[1] = 'in_progress'
+                changed = True
+        for n in data.get('done') or [] if isinstance(data.get('done'), list) else []:
+            if isinstance(n, int) and 1 <= n <= len(self.tasks):
+                self.tasks[n - 1][1] = 'completed'
+                changed = True
+        start = data.get('start')
+        if isinstance(start, int) and 1 <= start <= len(self.tasks):
+            self.tasks[start - 1][1] = 'in_progress'
+            changed = True
+        return changed
+
+
+class _TaskTools:
+    """The terminal's list: TaskCreate adds (its id arrives with the tool's result), TaskUpdate moves, renames or
+    deletes once its own result says it worked (a refused update changes nothing)."""
+
+    def __init__(self):
+        self.tasks = {}  # id -> [title, status], in creation order
+        self.creating = set()  # tool_use ids of TaskCreate calls whose result has not come yet
+        self.updating = {}  # tool_use id -> the TaskUpdate's input, until its result comes
+
+    def created(self, use_id, task):
+        if use_id not in self.creating or not isinstance(task, dict) or 'id' not in task:
+            return False
+        self.creating.discard(use_id)
+        self.tasks[str(task['id'])] = [str(task.get('subject', '')), 'pending']
+        return True
+
+    def answered(self, use_id, failed):
+        """The result of the TaskUpdate `use_id` came: applied unless it `failed`. True when the list changed."""
+        data = self.updating.pop(use_id, None)
+        return data is not None and not failed and self.update(data)
+
+    def update(self, data):
+        task = self.tasks.get(str(data.get('taskId')))
+        if task is None:
+            return False
+        if data.get('status') == 'deleted':
+            del self.tasks[str(data['taskId'])]
+            return True
+        changed = False
+        if data.get('status') in STATUSES:
+            task[1], changed = data['status'], True
+        if isinstance(data.get('subject'), str) and data['subject']:
+            task[0], changed = data['subject'], True
+        return changed
+
+
+WAITS_FOR_USER = ('AskUserQuestion', 'ExitPlanMode')  # tool calls that wait for an answer, not for work
+
+
+APP_WORDS = ('<task-notification>', '<system-reminder>', '<local-command-', '<command-name>', '<command-message>',
+             '[Request interrupted')  # user entries the app writes itself: a task's news, a stop, a local command
+
+
+def _prompt(entry, content):
+    """Whether a user entry is a new request typed by the user (not a tool's answer, not one the app adds itself)."""
+    if any(entry.get(flag) for flag in ('isMeta', 'isSidechain', 'isCompactSummary', 'isVisibleInTranscriptOnly')):
+        return False
+    if isinstance(content, str):
+        texts = [content]
+    elif any(isinstance(b, dict) and b.get('type') == 'tool_result' for b in content):
+        return False
+    else:
+        texts = [str(b.get('text', '')) for b in content if isinstance(b, dict) and b.get('type') == 'text']
+    texts = [t.strip() for t in texts if t.strip()]
+    return bool(texts) and not any(t.startswith(APP_WORDS) for t in texts)
+
+
+class _Transcript:
+    """What one history file says so far. Read on from where the last read stopped (`read_on`): Claude Code only adds
+    lines, so a long history costs its new lines, not the whole file again."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.offset = 0  # bytes read so far, up to the end of a whole line
+        self.plan, self.tools, self.last = _Plan(), _TaskTools(), None  # last: which list changed last
+        self.hidden = False  # a finished list a new request put away (its tasks kept, should one open again)
+        self.title, self.activity, self.turn_ended = None, None, False
+        self.running = set()  # tool_use ids still working (no result yet)
+
+    def chosen(self):
+        return self.plan.tasks if self.last == 'plan' else list(self.tools.tasks.values()) if self.last == 'tools' else []
+
+    def take(self, entry):
+        kind = entry.get('type')
+        if kind == 'custom-title' and entry.get('customTitle'):
+            self.title = str(entry['customTitle'])
+            return
+        if kind not in ('assistant', 'user'):
+            return
+        when = _when(entry.get('timestamp'))
+        if when is not None:
+            self.activity = when if self.activity is None else max(self.activity, when)
+        message = entry.get('message') if isinstance(entry.get('message'), dict) else {}
+        self.turn_ended = kind == 'assistant' and message.get('stop_reason') == 'end_turn'
+        raw = message.get('content')
+        content = raw if isinstance(raw, list) else []
+        if kind == 'user' and _prompt(entry, raw if isinstance(raw, str) else content):
+            self.running.clear()
+            listed = self.chosen()
+            if listed and all(t[1] == 'completed' for t in listed):  # a new request: that list is over, out of sight
+                self.hidden = True
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if kind == 'assistant' and block.get('type') == 'tool_use':
+                name, data, use_id = str(block.get('name', '')), block.get('input'), block.get('id')
+                data = data if isinstance(data, dict) else {}
+                if not isinstance(use_id, str):  # not a call this reader can follow
+                    continue
+                if name not in WAITS_FOR_USER:
+                    self.running.add(use_id)
+                if name.endswith('update_plan') and self.plan.apply(data):
+                    self.last, self.hidden = 'plan', False
+                elif name == 'TaskCreate':
+                    self.tools.creating.add(use_id)
+                elif name == 'TaskUpdate':
+                    self.tools.updating[use_id] = data
+            elif kind == 'user' and block.get('type') == 'tool_result':
+                use_id = block.get('tool_use_id')
+                if not isinstance(use_id, str):
+                    continue
+                self.running.discard(use_id)
+                result = entry.get('toolUseResult')
+                if isinstance(result, dict) and self.tools.created(use_id, result.get('task')):
+                    self.last, self.hidden = 'tools', False
+                failed = bool(block.get('is_error')) or isinstance(result, dict) and result.get('success') is False
+                if self.tools.answered(use_id, failed):  # (a task of a put-away list reopened: it shows again)
+                    self.last, self.hidden = 'tools', False
+
+    def log(self):
+        return SessionLog(path=str(self.path), project=self.path.parent.name, title=self.title,
+                          tasks=() if self.hidden else tuple(Task(t, s) for t, s in self.chosen()), last_activity=self.activity,
+                          turn_ended=self.turn_ended, tool_running=bool(self.running) and not self.turn_ended)
+
+
+def read_on(transcript, path):
+    """`transcript` with the whole lines added to `path` since the last read (a line being written is read next
+    time); a file that shrank was rewritten, and is read again from the start. None when it cannot be read."""
+    path = Path(path)
+    if transcript is None or transcript.path != path:
+        transcript = _Transcript(path)
+    try:
+        with path.open('rb') as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() < transcript.offset:
+                transcript = _Transcript(path)
+            handle.seek(transcript.offset)
+            data = handle.read()
+    except OSError:
+        return None
+    end = data.rfind(b'\n')
+    if end < 0:
+        return transcript
+    for raw in data[:end].split(b'\n'):
+        try:
+            entry = json.loads(raw.decode('utf-8', errors='replace'))
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            transcript.take(entry)
+    transcript.offset += end + 1
+    return transcript
+
+
+def parse_transcript(path):
+    """The session in the history file `path`, or None when it cannot be read. A line that is not JSON (one being
+    written now, say) is skipped; a file that breaks the reader in any other way is left out, never the clock."""
+    try:
+        transcript = read_on(None, path)
+        return transcript and transcript.log()
+    except Exception:  # noqa: BLE001 — one odd history must not stop the usual face
+        return None
+
+
+IDLE_STOP = 600  # seconds without news before a session whose turn has not ended counts as stopped (the user's pick)
+STOPPED_KEEP = 900  # a stopped session stays on the clock this long after it last did something (15 min)
+DONE_KEEP = 600  # a finished session stays this long after it last did something
+TOOL_KEEP = 660  # a command still running keeps a quiet session working this long: Bash's longest run is 10 minutes,
+# so one that has not answered after that is waiting at a permission prompt, or was closed mid-tool (a subagent's own
+# history, <session>/subagents/, shows when it works)
+LOOK_BACK = 3600  # a history quiet this long is read once anyway, in case a subagent of it is at work
+MAX_SESSIONS = 3
+
+
+@dataclass(frozen=True)
+class Session:
+    key: str  # the history file's path
+    title: str
+    tasks: tuple[Task, ...]
+    state: str  # 'working', 'stopped' or 'done'
+    last_activity: float
+
+
+def classify(log, now):
+    """The session worth a screen that `log` is at `now`, or None: no task list, or quiet too long."""
+    if not log.tasks or log.last_activity is None:
+        return None
+    quiet = now - log.last_activity
+    if all(t.status == 'completed' for t in log.tasks):
+        state = 'done' if quiet <= DONE_KEEP else None
+    elif not log.turn_ended and (quiet <= IDLE_STOP or log.tool_running and quiet <= TOOL_KEEP):
+        state = 'working'
+    else:
+        state = 'stopped' if quiet <= STOPPED_KEEP else None
+    if state is None:
+        return None
+    return Session(key=log.path, title=log.title or log.project, tasks=log.tasks, state=state,
+                   last_activity=log.last_activity)
+
+
+def select(sessions, limit=MAX_SESSIONS):
+    """The sessions in loop order: stopped (the longest stopped first), working (the latest first), then done."""
+    stopped = sorted((s for s in sessions if s.state == 'stopped'), key=lambda s: s.last_activity)
+    working = sorted((s for s in sessions if s.state == 'working'), key=lambda s: -s.last_activity)
+    done = sorted((s for s in sessions if s.state == 'done'), key=lambda s: -s.last_activity)
+    chosen = (stopped + working + done)[:limit]
+    # The latest working ones get the places, shown in a fixed order: two sessions at work take turns being the
+    # latest with every message, and a swap alone would send the clock a new picture.
+    kept = sorted((s for s in chosen if s.state == 'working'), key=lambda s: s.key)
+    return [s for s in chosen if s.state == 'stopped'] + kept + [s for s in chosen if s.state == 'done']
+
+
+def elapsed_label(seconds):
+    """How long ago, in steps that change at most every ten minutes: time passing alone redraws nothing sooner."""
+    if seconds < 600:
+        return '<10m'
+    if seconds < 3600:
+        return f'{int(seconds // 600) * 10}m'
+    return '1h' if seconds < 7200 else '2h'
+
+
+def homes_from_config(config):
+    """The default Claude home ($CLAUDE_CONFIG_DIR, else ~/.claude), where everyday sessions are, and the home of every
+    Claude account in the config (a login TokenTV keeps for itself reads usage only, but it may be the one in use).
+    A home that cannot be found (~someone with no such home) is left out."""
+    wanted = [os.environ.get('CLAUDE_CONFIG_DIR') or '~/.claude']
+    wanted += [str(a['source_home']) for a in config.get('accounts') or []
+               if isinstance(a, dict) and a.get('provider') == 'claude' and a.get('source_home')]
+    homes = []
+    for text in wanted:
+        try:
+            home = Path(text).expanduser()
+        except RuntimeError:  # ~someone with no such home: nothing to read there
+            continue
+        if home not in homes:
+            homes.append(home)
+    return homes
+
+
+def _stat(path):
+    return os.stat(path)
+
+
+def _histories(home):
+    """(path, its folder listing's stat) of each history file in `home`: <home>/projects/<project>/<session>.jsonl.
+    On Windows the listing's stat comes free with it, but may lag while a program holds the file open: it only picks
+    the files worth an exact look."""
+    try:
+        projects = [e for e in os.scandir(Path(home) / 'projects') if e.is_dir()]
+    except OSError:
+        return
+    for project in projects:
+        try:
+            files = [e for e in os.scandir(project.path) if e.name.endswith('.jsonl')]
+        except OSError:
+            continue
+        for entry in files:
+            try:
+                yield Path(entry.path), entry.stat()
+            except OSError:  # gone meanwhile, or a path Windows cannot open (over 260 characters)
+                continue
+
+
+def _subagents_moved(path):
+    """When the newest history of the session's subagents (<project>/<session>/subagents/*.jsonl) last changed, or
+    None: while a subagent works, the session's own history says nothing."""
+    newest = None
+    try:
+        for entry in os.scandir(path.parent / path.stem / 'subagents'):
+            if entry.name.endswith('.jsonl'):
+                moved = _stat(entry.path).st_mtime
+                newest = moved if newest is None else max(newest, moved)
+    except OSError:
+        return newest
+    return newest
+
+
+class SessionReader:
+    """The sessions of `homes` worth a screen. A history file is read on only once its size or time changes, and
+    then only its new lines."""
+
+    def __init__(self, homes):
+        self.homes = [Path(h) for h in homes]
+        self.seen = {}  # path -> ((size, mtime_ns), _Transcript)
+
+    def read(self, now):
+        found, kept = [], {}
+        for home in self.homes:
+            for path, listed in _histories(home):
+                cached = self.seen.get(str(path))
+                running = bool(cached and cached[1].running)
+                if listed.st_mtime < now - LOOK_BACK and not running:
+                    continue
+                if listed.st_mtime < now - STOPPED_KEEP and cached and not running:
+                    kept[str(path)] = cached  # read already: quiet, and nothing of it running
+                    continue
+                try:
+                    stat = _stat(path)
+                except OSError:
+                    continue
+                mark = (stat.st_size, stat.st_mtime_ns)
+                if cached and cached[0] == mark:
+                    transcript = cached[1]
+                else:
+                    try:
+                        transcript = read_on(cached and cached[1], path)
+                    except Exception:  # noqa: BLE001 — one odd history must not stop the others
+                        transcript = None
+                if transcript is None:
+                    continue
+                kept[str(path)] = (mark, transcript)
+                log = transcript.log()
+                if log.tool_running and log.last_activity is not None:  # a subagent's work is the session's
+                    moved = _subagents_moved(path)
+                    if moved is not None and moved > log.last_activity:
+                        log = dataclasses.replace(log, last_activity=moved)
+                session = classify(log, now)
+                if session is not None:
+                    found.append(session)
+        self.seen = kept
+        return select(found)
