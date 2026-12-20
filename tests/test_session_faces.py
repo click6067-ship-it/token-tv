@@ -7,7 +7,7 @@ from unittest import mock
 
 from PIL import Image
 
-from helpers import temp_dir
+from helpers import screen_times, temp_dir
 from token_tv import cli
 from token_tv.arcade import gif_delays
 from token_tv.display import render_page
@@ -138,9 +138,20 @@ class SessionLoopTests(unittest.TestCase):
         out = session_loop(render_page(snapshot(NOW), style='digital'),
                            [session('stopped', key='a'), session('working', key='b')], 'list', NOW)
         self.assertEqual(out[:4], b'GIF8')
-        self.assertEqual(gif_delays(out), [6000, 10000, 6000])
+        self.assertEqual(screen_times(out), [6000, 10000, 6000])
         with Image.open(BytesIO(out)) as image:
             self.assertEqual(image.size, (240, 240))
+
+    def test_no_frame_holds_the_clock_for_long(self):
+        # The SmallTV-Ultra answers the network only between two frames: one of 10 s made every request wait for it,
+        # and uploads time out (seen on the real clock, 2026-12-20).
+        sessions = [session('stopped', key='a'), session('working', key='b'), session('done', key='c')]
+        for style in ('digital', 'arcade'):
+            face = render_page(snapshot(NOW), style=style)
+            with self.subTest(style):
+                out = session_loop(face, sessions, 'list', NOW)
+                self.assertLessEqual(max(gif_delays(out)), 500)
+                self.assertEqual(screen_times(out)[-3:], [10000, 6000, 6000])
 
     def test_arcade_face_plus_three_sessions_fits(self):
         face = render_page(snapshot(NOW), style='arcade')
@@ -154,7 +165,7 @@ class SessionLoopTests(unittest.TestCase):
         one = session_loop(face, [session('stopped', key='a')], 'list', NOW)
         with mock.patch('token_tv.session_faces.GIF_LIMIT', len(one) + 200):
             out = session_loop(face, [session('stopped', key='a'), session('working', key='b')], 'list', NOW)
-        self.assertEqual(gif_delays(out), [6000, 10000])
+        self.assertEqual(screen_times(out), [6000, 10000])
 
     def test_nothing_fits_returns_face(self):
         face = render_page(snapshot(NOW), style='digital')

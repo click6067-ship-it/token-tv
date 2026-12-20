@@ -46,3 +46,20 @@ def stepped_over(path, step):
             if int(m.group(1)) > 1 and step % int(m.group(1)) == 0:  # f % 2 or f % 4: the same every picture
                 found.append((number, line.strip()))
     return found
+
+
+def screen_times(data):
+    """How long each picture of the GIF `data` stays, in ms: frames that change nothing only lengthen the one before."""
+    import io
+    from PIL import Image
+    times, previous = [], None
+    with Image.open(io.BytesIO(data)) as image:
+        for n in range(getattr(image, 'n_frames', 1)):
+            image.seek(n)
+            shown = image.convert('RGB').tobytes()
+            if shown == previous:
+                times[-1] += image.info.get('duration', 0)
+            else:
+                times.append(image.info.get('duration', 0))
+            previous = shown
+    return times

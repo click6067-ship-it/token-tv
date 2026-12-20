@@ -281,6 +281,8 @@ def render_session(session, style, position, total, now, held=False):
 FACE_STILL_MS = 6000  # a still face's turn in the loop
 SESSION_MS = 6000
 STOPPED_MS = 10000  # a stopped session stays longer: it is the one to notice
+LONGEST_FRAME_MS = 500  # the SmallTV-Ultra answers the network only between two frames: one of 10 s made every request
+# wait for it, so uploads timed out and the clock stayed on an old picture
 GIF_LIMIT = LIMITS['tokentv.gif'][0]
 
 
@@ -312,7 +314,7 @@ def _encode(face_frames, sessions, style, now):
     screens = [(render_session(s, style, n, len(sessions) + 1, now), STOPPED_MS if s.state == 'stopped' else SESSION_MS)
                for n, s in enumerate(sessions, 2)]  # numbered like the keys: the face is screen 1
     pairs = face_frames + screens
-    return gif.encode(_one_palette([frame for frame, _ in pairs]), [ms for _, ms in pairs])
+    return gif.encode(_one_palette([frame for frame, _ in pairs]), [ms for _, ms in pairs], LONGEST_FRAME_MS)
 
 
 def session_loop(face, sessions, style, now, drawn=None):

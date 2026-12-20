@@ -14,10 +14,11 @@ from urllib.request import Request, urlopen
 
 from PIL import Image
 
-from helpers import temp_dir
+from helpers import screen_times, temp_dir
 from test_moments import Rig
 from token_tv import live, session_faces
 from token_tv.arcade import gif_delays
+from token_tv.device import PhotoDisplay, UltraDisplay
 from token_tv.live import DisplayPreferences, handler
 from token_tv.sources import load_config
 from token_tv.state import UsageStore
@@ -166,7 +167,7 @@ class EndpointTests(unittest.TestCase):
             clock = response.read()
         with urlopen(self.root + '/frame/0.jpg?style=neon') as response:
             other = response.read()
-        self.assertEqual(gif_delays(clock), [6000, 6000])
+        self.assertEqual(screen_times(clock), [6000, 6000])
         self.assertEqual(other[:3], b'\xff\xd8\xff')  # another face's preview (the Gallery): as it was
 
 
@@ -199,7 +200,7 @@ class LoopTests(unittest.TestCase):
         rig.clock.advance(3 * rig.loop(face))
         rig.clock.settle()
         shown = rig.showing()[0]
-        self.assertEqual(gif_delays(shown)[-1], 6000)
+        self.assertEqual(screen_times(shown)[-1], 6000)
         self.assertEqual(sum(gif_delays(shown)), sum(gif_delays(face)) + 6000)
 
     def test_the_same_screens_are_not_sent_again(self):
@@ -237,7 +238,7 @@ class LoopTests(unittest.TestCase):
         rig.clock.settle()
         pictures = [image for when, image in rig.played if when >= since]
         self.assertTrue(pictures)
-        self.assertTrue(all(6000 in gif_delays(image) for image in pictures))
+        self.assertTrue(all(6000 in screen_times(image) for image in pictures))
 
     def test_a_moment_goes_without_the_sessions(self):
         history(self.home, time.time() - 30)
@@ -251,7 +252,24 @@ class LoopTests(unittest.TestCase):
         rig.clock.settle()
         pictures = [image for when, image in rig.played if when >= since]
         self.assertTrue(pictures)
-        self.assertTrue(any(max(gif_delays(image)) < 6000 for image in pictures))  # no 6 s screen in it
+        self.assertTrue(any(max(screen_times(image)) < 6000 for image in pictures))  # no 6 s screen in it
+
+    def test_an_ultra_too_slow_to_say_its_model_stays_an_ultra(self):
+        history(self.home, time.time() - 30)
+        rig = Rig(self, model='ultra')
+        unknown = PhotoDisplay(rig.url)
+        unknown.guessed = True  # nothing answered in time: no reason to take an Ultra for an SD_PRO
+        with mock.patch.object(live, 'open_display', return_value=unknown), \
+                mock.patch.object(live, 'relocate', return_value=None), \
+                mock.patch.object(UltraDisplay, 'upload', side_effect=TimeoutError('timed out')):
+            self.switch_on(rig)
+            rig.clock.advance(5 * rig.poll)  # past the third failed poll, when it looks for the clock again
+            rig.clock.settle()
+        sent = len(rig.uploads())
+        rig.clock.advance(2 * rig.poll)
+        rig.clock.settle()
+        self.assertGreater(len(rig.uploads()), sent)
+        self.assertEqual(screen_times(rig.showing()[0])[-1], 6000)
 
     def test_a_loop_with_session_titles_is_not_kept_on_disk(self):
         history(self.home, time.time() - 30)
@@ -260,7 +278,7 @@ class LoopTests(unittest.TestCase):
         rig.clock.advance(3 * rig.loop(rig.showing()[0]))
         rig.clock.settle()
         on_clock = rig.showing()[0]
-        self.assertIn(6000, gif_delays(on_clock))  # the loop with the session is on the clock
+        self.assertIn(6000, screen_times(on_clock))  # the loop with the session is on the clock
         self.assertEqual(list(rig.state.glob('tokentv.*')), [])  # no picture kept, and an older one taken away
 
     def test_a_raised_hand_does_not_wait_behind_the_session_screens(self):
@@ -283,12 +301,12 @@ class LoopTests(unittest.TestCase):
         self.switch_on(rig)
         rig.clock.advance(3 * rig.loop(rig.showing()[0]))
         rig.clock.settle()
-        self.assertIn(6000, gif_delays(rig.showing()[0]))  # the loop with the session on the clock
+        self.assertIn(6000, screen_times(rig.showing()[0]))  # the loop with the session on the clock
         with mock.patch.object(session_faces, 'GIF_LIMIT', 1):  # now no session screen fits: the plain face goes
             history(self.home, time.time() - 20, name='s2.jsonl')  # (a second session: a redraw)
             rig.clock.advance(2 * rig.poll)
             rig.clock.settle()
-            self.assertNotIn(6000, gif_delays(rig.showing()[0]))  # the face alone on the clock
+            self.assertNotIn(6000, screen_times(rig.showing()[0]))  # the face alone on the clock
             rig.clock.to(rig.end_of_loop() + 1)
             since = rig.clock.now()
             self.assertGreater(rig.end_of_loop() - since, 1)
