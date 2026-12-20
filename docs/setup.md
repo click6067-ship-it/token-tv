@@ -118,7 +118,7 @@ command still running counts for up to eleven (a build at Bash's ten-minute limi
 the session doing something. One with tasks left whose turn ended, or that has said nothing for that long (waiting at
 a permission prompt, say), counts as stopped: a red `STOPPED`
 band with how long ago, first in the loop and ten seconds on screen instead of six, for up to fifteen minutes after it
-last did something. The desktop app checks off the last step itself when a turn wraps up, and so does the clock. A
+last did something. A turn that ends on its last step finished it, unless it said it waits for you. A
 finished one says `DONE` for ten minutes, until a new request starts. Three sessions at most;
 the face alone when there are none. Times move in ten-minute steps, so time passing alone sends the clock nothing. A
 raised hand or another moment of an agent's goes on at once, not after the session screens.

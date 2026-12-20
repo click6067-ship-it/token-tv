@@ -70,14 +70,6 @@ class _Plan:
             changed = True
         return changed
 
-    def wrapped_up(self):
-        """The turn ended with the app's `wrap_up`, which checks off the step in progress itself: no `update_plan` says
-        so. Steps never started stay. True when the list changed."""
-        open_steps = [t for t in self.tasks if t[1] == 'in_progress']
-        for task in open_steps:
-            task[1] = 'completed'
-        return bool(open_steps)
-
 
 class _TaskTools:
     """The terminal's list: TaskCreate adds (its id arrives with the tool's result), TaskUpdate moves, renames or
@@ -147,10 +139,16 @@ class _Transcript:
         self.hidden = False  # a finished list a new request put away (its tasks kept, should one open again)
         self.title, self.activity, self.turn_ended = None, None, False
         self.running = set()  # tool_use ids still working (no result yet)
-        self.wrapping = set()  # tool_use ids of wrap_up calls whose result has not come yet
+        self.asked = False  # the app's wrap_up said the turn waits for the user
 
     def chosen(self):
         return self.plan.tasks if self.last == 'plan' else list(self.tools.tasks.values()) if self.last == 'tools' else []
+
+    def finished(self):
+        """Whether the app's list is over though its last step was never checked off: Claude ends its turn on that step
+        and the app checks it off itself, so no `update_plan` says so. Not while the turn waits for the user."""
+        return (self.turn_ended and self.last == 'plan' and not self.asked
+                and bool(self.plan.tasks) and all(t[1] != 'pending' for t in self.plan.tasks))
 
     def take(self, entry):
         kind = entry.get('type')
@@ -163,13 +161,15 @@ class _Transcript:
         if when is not None:
             self.activity = when if self.activity is None else max(self.activity, when)
         message = entry.get('message') if isinstance(entry.get('message'), dict) else {}
+        over = self.finished()  # before this entry opens the turn again
         self.turn_ended = kind == 'assistant' and message.get('stop_reason') == 'end_turn'
         raw = message.get('content')
         content = raw if isinstance(raw, list) else []
         if kind == 'user' and _prompt(entry, raw if isinstance(raw, str) else content):
             self.running.clear()
+            self.asked = False
             listed = self.chosen()
-            if listed and all(t[1] == 'completed' for t in listed):  # a new request: that list is over, out of sight
+            if over or listed and all(t[1] == 'completed' for t in listed):  # a new request: that list is over, out of sight
                 self.hidden = True
         for block in content:
             if not isinstance(block, dict):
@@ -183,8 +183,8 @@ class _Transcript:
                     self.running.add(use_id)
                 if name.endswith('update_plan') and self.plan.apply(data):
                     self.last, self.hidden = 'plan', False
-                elif name.endswith('wrap_up') and data.get('blocked') is not True:  # (blocked: it waits for the user)
-                    self.wrapping.add(use_id)
+                elif name.endswith('wrap_up'):
+                    self.asked = data.get('blocked') is True
                 elif name == 'TaskCreate':
                     self.tools.creating.add(use_id)
                 elif name == 'TaskUpdate':
@@ -198,16 +198,14 @@ class _Transcript:
                 if isinstance(result, dict) and self.tools.created(use_id, result.get('task')):
                     self.last, self.hidden = 'tools', False
                 failed = bool(block.get('is_error')) or isinstance(result, dict) and result.get('success') is False
-                if use_id in self.wrapping:
-                    self.wrapping.discard(use_id)
-                    if not failed:
-                        self.plan.wrapped_up()
                 if self.tools.answered(use_id, failed):  # (a task of a put-away list reopened: it shows again)
                     self.last, self.hidden = 'tools', False
 
     def log(self):
+        over = self.finished()
+        tasks = () if self.hidden else tuple(Task(t, 'completed' if over else s) for t, s in self.chosen())
         return SessionLog(path=str(self.path), project=self.path.parent.name, title=self.title,
-                          tasks=() if self.hidden else tuple(Task(t, s) for t, s in self.chosen()), last_activity=self.activity,
+                          tasks=tasks, last_activity=self.activity,
                           turn_ended=self.turn_ended, tool_running=bool(self.running) and not self.turn_ended)
 
 
