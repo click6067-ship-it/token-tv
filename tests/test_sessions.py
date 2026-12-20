@@ -98,6 +98,28 @@ class ParseTranscriptTests(unittest.TestCase):
             plan(items=items(('A', 'pending'), ('B', 'in_progress'))), plan(advance=True)]))
         self.assertEqual(statuses(log), [('A', 'in_progress'), ('B', 'completed')])
 
+    def wrapped(self, *pairs, answer=result, **fields):
+        """The list after a turn that ended with the desktop app's wrap_up, as that tool's `answer` leaves it."""
+        entry, use_id = assistant('mcp__ccd_turn__wrap_up', at=5, recap='ok', **fields)
+        return parse_transcript(write_log(self.d, 's.jsonl', [
+            plan(items=items(*pairs)), entry, answer(use_id, at=5), assistant(at=6, stop='end_turn')[0]]))
+
+    def test_wrap_up_checks_off_the_step_in_progress(self):
+        log = self.wrapped(('A', 'completed'), ('B', 'in_progress'))
+        self.assertEqual(statuses(log), [('A', 'completed'), ('B', 'completed')])
+        self.assertEqual(classify(log, T0 + 60).state, 'done')
+
+    def test_wrap_up_leaves_the_steps_never_started(self):
+        log = self.wrapped(('A', 'in_progress'), ('B', 'pending'))
+        self.assertEqual(statuses(log), [('A', 'completed'), ('B', 'pending')])
+        self.assertEqual(classify(log, T0 + 60).state, 'stopped')
+
+    def test_wrap_up_that_waits_for_the_user_or_failed_checks_off_nothing(self):
+        for options in ({'blocked': True}, {'answer': failed}):
+            with self.subTest(options):
+                log = self.wrapped(('A', 'completed'), ('B', 'in_progress'), **options)
+                self.assertEqual(statuses(log), [('A', 'completed'), ('B', 'in_progress')])
+
     def test_task_create_and_update_with_deleted(self):
         entries = create('A', '1') + create('B', '2') + create('C', '3')
         entries += update('1', 'completed') + update('2', 'deleted') + update('9', 'completed')
