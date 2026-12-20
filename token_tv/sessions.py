@@ -70,6 +70,14 @@ class _Plan:
             changed = True
         return changed
 
+    def wrapped_up(self):
+        """The turn ended with the app's `wrap_up`, which checks off the step in progress itself: no `update_plan` says
+        so. Steps never started stay. True when the list changed."""
+        open_steps = [t for t in self.tasks if t[1] == 'in_progress']
+        for task in open_steps:
+            task[1] = 'completed'
+        return bool(open_steps)
+
 
 class _TaskTools:
     """The terminal's list: TaskCreate adds (its id arrives with the tool's result), TaskUpdate moves, renames or
@@ -139,6 +147,7 @@ class _Transcript:
         self.hidden = False  # a finished list a new request put away (its tasks kept, should one open again)
         self.title, self.activity, self.turn_ended = None, None, False
         self.running = set()  # tool_use ids still working (no result yet)
+        self.wrapping = set()  # tool_use ids of wrap_up calls whose result has not come yet
 
     def chosen(self):
         return self.plan.tasks if self.last == 'plan' else list(self.tools.tasks.values()) if self.last == 'tools' else []
@@ -174,6 +183,8 @@ class _Transcript:
                     self.running.add(use_id)
                 if name.endswith('update_plan') and self.plan.apply(data):
                     self.last, self.hidden = 'plan', False
+                elif name.endswith('wrap_up') and data.get('blocked') is not True:  # (blocked: it waits for the user)
+                    self.wrapping.add(use_id)
                 elif name == 'TaskCreate':
                     self.tools.creating.add(use_id)
                 elif name == 'TaskUpdate':
@@ -187,6 +198,10 @@ class _Transcript:
                 if isinstance(result, dict) and self.tools.created(use_id, result.get('task')):
                     self.last, self.hidden = 'tools', False
                 failed = bool(block.get('is_error')) or isinstance(result, dict) and result.get('success') is False
+                if use_id in self.wrapping:
+                    self.wrapping.discard(use_id)
+                    if not failed:
+                        self.plan.wrapped_up()
                 if self.tools.answered(use_id, failed):  # (a task of a put-away list reopened: it shows again)
                     self.last, self.hidden = 'tools', False
 
