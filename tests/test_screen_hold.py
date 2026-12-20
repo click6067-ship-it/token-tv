@@ -9,10 +9,9 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from helpers import temp_dir
+from helpers import screen_times, temp_dir
 from test_moments import Rig
 from test_session_screens import ACCOUNT, own_claude_home
-from token_tv.arcade import gif_delays
 from token_tv import live
 from token_tv.live import DisplayPreferences, NoScreen, from_this_computer, handler
 from token_tv.state import UsageStore
@@ -266,7 +265,7 @@ class ClockHoldTests(unittest.TestCase):
         rig.clock.settle()
         rig.clock.advance(3 * rig.loop(rig.showing()[0]))
         rig.clock.settle()
-        self.assertIn(6000, gif_delays(rig.showing()[0]))  # the loop with the sessions is on the clock
+        self.assertIn(6000, screen_times(rig.showing()[0]))  # the loop with the sessions is on the clock
         return rig
 
     def test_holding_a_session_goes_at_once(self):
@@ -319,7 +318,7 @@ class ClockHoldTests(unittest.TestCase):
         rig.clock.settle()
         self.post(rig, '/display/show', {'screen': 0})
         rig.clock.settle()
-        self.assertIn(6000, gif_delays(rig.showing()[0]))
+        self.assertIn(6000, screen_times(rig.showing()[0]))
 
     def test_moments_wait_while_a_session_is_held(self):
         rig = self.rig()
@@ -334,7 +333,7 @@ class ClockHoldTests(unittest.TestCase):
         rig.clock.settle()
         rig.clock.advance(3 * rig.loop(rig.showing()[0]))
         rig.clock.settle()
-        self.assertLess(max(gif_delays(rig.showing()[0])), 6000)  # the wait shows now, with no session screens
+        self.assertLess(max(screen_times(rig.showing()[0])), 6000)  # the wait shows now, with no session screens
 
     def test_keys_in_a_row_end_on_the_last(self):
         rig = self.rig()
@@ -349,7 +348,7 @@ class ClockHoldTests(unittest.TestCase):
         rig = self.rig()
         self.post(rig, '/display/show', {'screen': 1})
         rig.clock.settle()
-        self.assertNotIn(6000, gif_delays(rig.showing()[0]))
+        self.assertNotIn(6000, screen_times(rig.showing()[0]))
 
 
 class ShowCommandTests(unittest.TestCase):

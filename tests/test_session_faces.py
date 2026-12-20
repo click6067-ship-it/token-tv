@@ -113,7 +113,9 @@ class KeyNumberTests(unittest.TestCase):
             frames = []
             for n in range(loop.n_frames):
                 loop.seek(n)
-                frames.append(loop.convert('RGB'))
+                frame = loop.convert('RGB')
+                if not frames or frame.tobytes() != frames[-1].tobytes():  # (a screen plays as several equal frames)
+                    frames.append(frame)
         corner = lambda image: image.crop((150, 210, 240, 240)).tobytes()
         far = lambda a, b: sum(abs(x - y) for x, y in zip(corner(a), corner(b)))
         for frame, s, key in ((frames[1], sessions[0], 2), (frames[2], sessions[1], 3)):
