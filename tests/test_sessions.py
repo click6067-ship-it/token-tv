@@ -98,27 +98,37 @@ class ParseTranscriptTests(unittest.TestCase):
             plan(items=items(('A', 'pending'), ('B', 'in_progress'))), plan(advance=True)]))
         self.assertEqual(statuses(log), [('A', 'in_progress'), ('B', 'completed')])
 
-    def wrapped(self, *pairs, answer=result, **fields):
-        """The list after a turn that ended with the desktop app's wrap_up, as that tool's `answer` leaves it."""
-        entry, use_id = assistant('mcp__ccd_turn__wrap_up', at=5, recap='ok', **fields)
+    def ended(self, *pairs, then=()):
+        """The history of a turn that ended with the app's list at `pairs`, and what came `then`."""
         return parse_transcript(write_log(self.d, 's.jsonl', [
-            plan(items=items(*pairs)), entry, answer(use_id, at=5), assistant(at=6, stop='end_turn')[0]]))
+            plan(items=items(*pairs)), assistant(at=6, stop='end_turn')[0], *then]))
 
-    def test_wrap_up_checks_off_the_step_in_progress(self):
-        log = self.wrapped(('A', 'completed'), ('B', 'in_progress'))
+    def test_a_turn_that_ends_on_its_last_step_finished_it(self):
+        log = self.ended(('A', 'completed'), ('B', 'in_progress'))
         self.assertEqual(statuses(log), [('A', 'completed'), ('B', 'completed')])
         self.assertEqual(classify(log, T0 + 60).state, 'done')
 
-    def test_wrap_up_leaves_the_steps_never_started(self):
-        log = self.wrapped(('A', 'in_progress'), ('B', 'pending'))
-        self.assertEqual(statuses(log), [('A', 'completed'), ('B', 'pending')])
+    def test_a_turn_that_ends_with_steps_never_started_is_stopped(self):
+        log = self.ended(('A', 'in_progress'), ('B', 'pending'))
+        self.assertEqual(statuses(log), [('A', 'in_progress'), ('B', 'pending')])
         self.assertEqual(classify(log, T0 + 60).state, 'stopped')
 
-    def test_wrap_up_that_waits_for_the_user_or_failed_checks_off_nothing(self):
-        for options in ({'blocked': True}, {'answer': failed}):
-            with self.subTest(options):
-                log = self.wrapped(('A', 'completed'), ('B', 'in_progress'), **options)
-                self.assertEqual(statuses(log), [('A', 'completed'), ('B', 'in_progress')])
+    def test_a_turn_that_waits_for_the_user_is_stopped_on_its_last_step(self):
+        log = parse_transcript(write_log(self.d, 's.jsonl', [
+            plan(items=items(('A', 'completed'), ('B', 'in_progress'))),
+            assistant('mcp__ccd_turn__wrap_up', at=5, recap='ok', blocked=True)[0], assistant(at=6, stop='end_turn')[0]]))
+        self.assertEqual(classify(log, T0 + 60).state, 'stopped')
+
+    def test_a_question_after_the_last_step_does_not_bring_the_list_back(self):
+        log = self.ended(('A', 'completed'), ('B', 'in_progress'),
+                         then=[prompt(at=300), assistant(at=310, stop='end_turn')[0]])
+        self.assertEqual(log.tasks, ())
+
+    def test_the_last_step_is_in_progress_again_when_the_turn_goes_on(self):
+        log = self.ended(('A', 'completed'), ('B', 'in_progress'),
+                         then=[prompt('<task-notification>', at=300), assistant('Bash', at=310, command='ls')[0]])
+        self.assertEqual(statuses(log), [('A', 'completed'), ('B', 'in_progress')])
+        self.assertEqual(classify(log, T0 + 320).state, 'working')
 
     def test_task_create_and_update_with_deleted(self):
         entries = create('A', '1') + create('B', '2') + create('C', '3')
