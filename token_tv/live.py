@@ -1294,7 +1294,7 @@ def main(argv=None, ready=None):
                     if lost_search_due(lost['polls'], lost['scanned'], time.monotonic()):
                         lost['scanned'] = time.monotonic()
                         again = open_display(device.base_url)  # the same address, maybe now an Ultra that was off
-                        if type(again) is not type(device):
+                        if not again.guessed and type(again) is not type(device):  # (no answer says nothing of it)
                             device = again
                         moved = relocate(device.base_url)
                         candidate = moved and open_display(moved)
