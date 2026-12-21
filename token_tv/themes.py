@@ -766,6 +766,134 @@ def render_gameboy(data):
     return to_four_shades(cv.finish())
 
 
+METER_BG, METER_CARD, METER_EDGE, METER_PILL = '#111214', '#1c1d20', '#26282c', '#2c2e33'
+METER_INK, METER_DIM, METER_OLD = '#f2f2f0', '#a3a6ab', '#e0a860'
+BANDS['meter'] = (('#4f8f4a', '#7cbb63'), ('#c39a22', '#e2bf48'), ('#d97757', '#ef9b70'), ('#d23f4c', '#f0646f'))
+
+
+def meter_font(size, weight=700):
+    return face('manrope.ttf', size, weight)
+
+
+def meter_bot(provider, w, h):
+    """The provider's bot in full colour; Grok white with dark eyes, as on every full-colour face."""
+    if provider == 'grok':
+        return bot_sprite('grok', w, h, '#f2f4f8', (12, 14, 20))
+    return bot_sprite(provider, w, h)
+
+
+def meter_pill(cv, right, top, text, size, ink=METER_DIM):
+    """A rounded label tag ending at `right`; returns its left edge."""
+    font = meter_font(size, 700)
+    width = cv.draw.textlength(text, font=font)
+    pad, height = round(size * .65), round(size * 1.7)
+    left = round(right - width - 2 * pad)
+    cv.draw.rounded_rectangle((left, top, right, top + height), radius=height // 2, fill=METER_PILL)
+    cv.text((right - pad, top + height // 2), text, font, ink, anchor='rm')
+    return left
+
+
+def meter_gauge(cv, box, used, old):
+    gauge(cv, box, used, band('meter', used or 0), gap=2, shape='round', radius=max(1, (box[3] - box[1]) // 2),
+          track='#2a2c30', empty='#4a4d53', stale=old)
+
+
+def meter_card(cv, box, row, value, big):
+    """One window on its own card: the number, its window tag, a gauge and when it resets."""
+    x0, y0, x1, y1 = box
+    used, period, old, reset = reading(row, value)
+    h = y1 - y0
+    cv.back.rounded_rectangle(box, radius=12, fill=METER_CARD, outline=METER_EDGE)
+    number = number_text(used)
+    label = period + (' OLD' if old else '')
+    nsize = big
+    # Measure the two runs together so the tag never covers a three-digit reading.
+    while nsize > 22:
+        tag = round(nsize * .38)
+        width = cv.draw.textlength(number, font=meter_font(nsize, 800))
+        if used is not None:
+            width += 1 + cv.draw.textlength('%', font=meter_font(round(nsize * .62), 800))
+        width += cv.draw.textlength(label, font=meter_font(tag, 700)) + 2 * round(tag * .65)
+        if width + 30 <= x1 - x0:
+            break
+        nsize -= 1
+    ny = y0 + round(h * .1)
+    cv.text((x0 + 12, ny), number, meter_font(nsize, 800), METER_INK)
+    if used is not None:
+        px = x0 + 12 + cv.draw.textlength(number, font=meter_font(nsize, 800)) + 1
+        cv.text((round(px), ny + round(nsize * .22)), '%', meter_font(round(nsize * .62), 800), METER_INK)
+    tag = round(nsize * .38)
+    meter_pill(cv, x1 - 10, ny + round(nsize * .18), label, tag, METER_OLD if old else METER_DIM)
+    gh = max(6, round(h * .09))
+    gy = y0 + round(h * .6)
+    meter_gauge(cv, (x0 + 12, gy, x1 - 12, gy + gh), used, old)
+    if used is not None and reset != '--':
+        line = ('Old · resets in ' if old else 'Resets in ') + reset
+        cv.text((x0 + 12, gy + gh + round(h * .06)), line, meter_font(max(10, round(nsize * .4)), 600),
+                METER_OLD if old else METER_DIM)
+
+
+def render_meter(snapshot, *, show_mascots=True):
+    """Soft dark cards: a big number, a rounded window tag, a gauge and 'Resets in' under it."""
+    cv = Canvas(METER_BG)
+    rows = overview_rows(snapshot)
+    if len(rows) == 1:  # one account: a header, then a card per window (5H above WEEK)
+        row = rows[0]
+        if show_mascots:
+            place_bot(cv.ink, meter_bot(row['provider'], 30, 26), (12, 9, 30, 26))
+        label_x = 50 if show_mascots else 14
+        cv.text((label_x, 22), fit_text(cv.draw, account_label(row), meter_font(17, 800), 228 - label_x), meter_font(17, 800),
+                METER_INK, anchor='lm')
+        wins = shown_windows(row, 1) or [None]
+        top, gap = 44, 6
+        h = (236 - top - gap * (len(wins) - 1)) // len(wins)
+        for i, value in enumerate(wins):
+            y = top + i * (h + gap)
+            meter_card(cv, (6, y, 233, y + h), row, value, 38 if len(wins) == 2 else 52)
+        return cv.finish()
+    for sl, row in zip(slots(len(rows), top=4, pitch=79, height=75), rows):
+        y, h, count = sl.y, sl.h, sl.count
+        wins = shown_windows(row, count)
+        cv.back.rounded_rectangle((6, y, 233, y + h - 1), radius=12, fill=METER_CARD, outline=METER_EDGE)
+        bw, bh = round(20 * sl.icon), round(17 * sl.icon)
+        pad = 5 if count == 4 else 8
+        bot = (14, y + pad, bw, bh)
+        if show_mascots:
+            place_bot(cv.ink, meter_bot(row['provider'], bw, bh), bot)
+        label_x = bw + 22 if show_mascots else 16
+        label = meter_font(sl.txt(13), 800)
+        if len(wins) == 2:  # room for both windows: 5H above WEEK
+            cv.text((label_x, y + pad + bh // 2), fit_text(cv.draw, account_label(row), label, 222 - label_x), label, METER_INK,
+                    anchor='lm')
+            window_lines(cv, row, wins, (16, y + bh + 14, 223, y + h - 6), {
+                'label': lambda z: meter_font(z, 700), 'num': lambda z: meter_font(z, 800), 'num_max': 30,
+                'ink': METER_INK, 'dim': METER_DIM, 'old': METER_OLD, 'reset_ink': METER_DIM,
+                'reset_font': lambda z: meter_font(z, 600),
+                'gauge': lambda u, o: {'colors': band('meter', u or 0), 'gap': 2, 'shape': 'round', 'radius': 2,
+                                       'track': '#2a2c30', 'empty': '#4a4d53', 'stale': o}})
+            continue
+        used, period, old, reset = reading(row, wins[0] if wins else None)
+        tag = sl.txt(10)
+        left = meter_pill(cv, 223, y + pad + bh // 2 - round(tag * .85), period + (' OLD' if old else ''), tag,
+                          METER_OLD if old else METER_DIM)
+        cv.text((label_x, y + pad + bh // 2), fit_text(cv.draw, account_label(row), label, left - label_x - 8), label,
+                METER_INK, anchor='lm')
+        nsize = sl.num(22 if count == 4 else 24)
+        ny = y + pad + bh + (2 if count == 4 else 4) + nsize // 2
+        number = number_text(used)
+        cv.text((16, ny), number, meter_font(nsize, 800), METER_INK, anchor='lm')
+        if used is not None:
+            px = 16 + cv.draw.textlength(number, font=meter_font(nsize, 800)) + 1
+            cv.text((round(px), ny + round(nsize * .12)), '%', meter_font(round(nsize * .6), 800), METER_INK, anchor='lm')
+            if reset != '--':
+                cv.text((223, ny + 2), ('Old · ' if old else 'Resets in ') + reset, meter_font(sl.txt(11), 600),
+                        METER_OLD if old else METER_DIM, anchor='rm')
+        gh = max(5, round(7 * min(sl.k, 1.3)))
+        gy = y + h - gh - 8
+        meter_gauge(cv, (16, gy, 223, gy + gh), used, old)
+    return cv.finish()
+
+
 def render_survival(snapshot):
     """The Survival face (token_tv/survival.py: hearts, hunger and today's use, a row per account), imported as it is
     first drawn, since it draws Arcade's pets."""
@@ -774,4 +902,4 @@ def render_survival(snapshot):
 
 
 RENDERERS = {'digital': render_digital, 'neon': render_neon, 'retro': render_retro, 'hud': render_hud, 'gameboy': render_gameboy,
-             'retro-dual': render_retro_dual, 'survival': render_survival}
+             'retro-dual': render_retro_dual, 'survival': render_survival, 'meter': render_meter}

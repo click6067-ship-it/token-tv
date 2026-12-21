@@ -4,6 +4,7 @@ const THEMES = [
  {id:'digital', name:'Digital Terminal', eyebrow:'', title:'AI USAGE DASHBOARD', note:''},
  {id:'neon', name:'Neon Cyberpunk', eyebrow:'Today', title:'AI USAGE', note:''},
  {id:'retro', name:'Pixel Retro', eyebrow:'', title:'AI PROVIDERS', note:'USAGE DASHBOARD'},
+ {id:'meter', name:'Meter', eyebrow:'', title:'Usage Meter', note:''},
  {id:'hud', name:'Sci-Fi HUD', eyebrow:'', title:'AI PROVIDER USAGE', note:'Real-time usage monitor'}
 ];
 const STATUS = {ok:'Connected', loading:'Loading', auth_required:'Login needed', identity_mismatch:'Check identity', quota_unavailable:'Quota unavailable', stale:'OLD · Previous value', rate_limited:'Retry later', error:'Fetch failed'};
@@ -261,6 +262,7 @@ $('#clock-toggle').onclick = () => showClock($('#clock-panel').hidden); $('#clos
 let lastImageStyle = null, lastImageAt = 0, demoState = 'fresh';
 function paintClock(forceImage = false) {
  const style = clockChoice || displayInfo?.style;
+ $('#meter-info').hidden = $('#meter-preview').hidden = style !== 'meter';
  $('#clock-style').disabled = applying || !displayInfo; $('#apply').disabled = DEMO || applying || !displayInfo || (style === displayInfo.style && displayInfo.status !== 'error' && !clockError);
  $('#apply').textContent = applying ? 'Sending image…' : 'Apply to clock'; $('#apply').dataset.state = applying ? 'loading' : clockError || displayInfo?.status === 'error' ? 'error' : displayInfo?.status === 'ok' ? 'success' : 'default';
  $('#display-state').textContent = DEMO ? 'Demo · sample data' : clockError ? 'Could not apply. Please retry.' : !displayInfo ? 'Clock status unavailable' : style !== displayInfo.style ? 'Preview only · Apply to send' : displayInfo.status === 'queued' ? 'Sending image…' : displayInfo.status === 'error' ? (displayInfo.problem?.text || 'Clock upload failed. Please retry.') : displayInfo.status === 'preview_only' ? (displayInfo.problem?.text || 'Preview only · No clock connected') : 'Image sent · ' + styleName(displayInfo.applied_style);

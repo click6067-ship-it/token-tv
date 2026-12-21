@@ -1,0 +1,29 @@
+#meter-info[hidden],#meter-preview[hidden]{display:none}
+.lcd:has(#meter-preview){position:relative}
+#meter-preview{position:absolute;top:0;right:0;width:100%;height:100%;background:transparent;border:none;cursor:help}
+#meter-preview:focus-visible{outline:2px solid #9ada88;outline-offset:-3px}
+#meter-about{box-sizing:border-box;background:#1c1d20;color:#f2f2f0;padding:0;border:1px solid #56595e;border-radius:20px;box-shadow:0 18px 80px #0009;width:min(620px,94vw);height:min(680px,88dvh);margin:auto;overflow:hidden}
+#meter-about::backdrop{background:#090a0bcc}
+#meter-about form{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #424449;padding:10px 22px;font:700 16px system-ui}
+#meter-about button{font:600 14px system-ui;background:#313338;color:#f2f2f0;border:1px solid #52555b;border-radius:24px;cursor:pointer;padding:7px 14px}
+#meter-about button:focus-visible{outline:2px solid #9ada88}
+#meter-about iframe{display:block;width:100%;border:0;height:calc(100% - 58px)}
+
+/* Dashboard appearance • Meter */
+.swatch[data-swatch=meter]{background:#1c1d20;border:1px solid #37393d;border-radius:9px}
+.swatch[data-swatch=meter] i{--c:#83c85b;mask:repeating-linear-gradient(90deg,black 0 10px,transparent 10px 12px)}
+.swatch[data-swatch=meter] i:nth-child(2){--c:#e8be38}
+.swatch[data-swatch=meter] i:last-child{--c:#ef9873}
+:root[data-theme=meter]{
+ --bg:#0a0b0d;--panel:#1c1d20;--panel-2:#27282b;--ink:#f2f2f0;--ink-2:#c2c4c7;--ink-3:#a4a7ae;
+ --line:#343539;--line-2:#55575c;--track:#333539;--focus:#9ada88;--radius-card:18px;--radius-control:9px;
+ --lvl-low:#89cc60;--lvl-low-2:#498e49;--lvl-medium:#edc53e;--lvl-medium-2:#bb900a;
+ --lvl-high:#ffa77a;--lvl-high-2:#cf7357;--lvl-critical:#ff777a;--lvl-critical-2:#c34349;
+ --font-num:'Jersey 10',monospace
+}
+[data-theme=meter] :is(.provider-icon,.company){display:none}
+[data-theme=meter] :is(.provider-title,h1){font-weight:800;letter-spacing:-.02em}
+[data-theme=meter] :is(.percentage,.timer-value){font-weight:400;letter-spacing:0}
+[data-theme=meter] .meter-segment{border-radius:99px}
+[data-theme=meter] .theme-button[aria-pressed=true]{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
+[data-theme=meter] .brandmark{color:var(--focus)}

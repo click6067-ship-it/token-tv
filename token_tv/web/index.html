@@ -8,6 +8,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/assets/style.css">
 <script src="/assets/app.js" defer></script>
+<link rel="stylesheet" href="/assets/meter.css">
+<script src="/assets/meter.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#providers">Skip to usage</a>
@@ -31,9 +33,10 @@
   <div class="workspace">
     <aside id="clock-panel" class="clock-panel" aria-label="Physical clock" hidden>
       <div class="aside-head"><div><p class="eyebrow">Physical display</p><h2>Your clock</h2></div><button class="control icon-control" id="close-clock" type="button" aria-label="Close clock panel">×</button></div>
-      <div class="device"><div class="lcd"><img id="frame" width="240" height="240" alt="Live clock preview"></div></div>
+      <div class="device"><div class="lcd"><button id="meter-preview" type="button" aria-label="About the Meter Theme" aria-haspopup="dialog" hidden></button><img id="frame" width="240" height="240" alt="Live clock preview"></div></div>
       <label for="clock-style">Clock style</label>
       <select id="clock-style" class="control"></select>
+      <button id="meter-info" class="control" type="button" aria-haspopup="dialog" hidden>About the Meter Theme</button>
       <button class="control primary" id="apply" type="button" disabled>Apply to clock</button>
       <p id="display-state" role="status">Loading clock status</p>
       <p class="quiet">240 × 240 · The web appearance is separate from your clock style.</p>
@@ -95,5 +98,6 @@
   </section>
   <details class="help"><summary>How to read this display</summary><p>Percentages show <strong>used quota</strong>. The main gauge shows the selected account’s highest reported window; other windows open below it. Timers belong to that same window. A previous value is marked OLD and is not a current reading.</p><p>Grok CLI budget is a billing limit, not the Grok web conversation limit. If a provider does not report quota, it stays unknown. Laptop-linked accounts need the laptop online.</p></details>
 </div>
+<dialog id="meter-about" aria-labelledby="meter-caption"><form method="dialog"><span id="meter-caption">Meter Theme</span><button autofocus>Close</button></form><iframe title="About the Meter Theme" src="/assets/meter-about.html"></iframe></dialog>
 </body>
 </html>

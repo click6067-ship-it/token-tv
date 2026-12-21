@@ -5,6 +5,9 @@ ROOT = Path(__file__).resolve().parent
 WEB = ROOT / 'web'
 HTML = (WEB / 'index.html').read_text(encoding='utf-8')
 ASSETS = {
+    '/assets/meter.js': (WEB / 'meter.js', 'text/javascript; charset=utf-8'),
+    '/assets/meter.css': (WEB / 'meter.css', 'text/css; charset=utf-8'),
+    '/assets/meter-about.html': (WEB / 'meter-about.html', 'text/html; charset=utf-8'),
     '/assets/style.css': (WEB / 'style.css', 'text/css; charset=utf-8'),
     '/assets/app.js': (WEB / 'app.js', 'text/javascript; charset=utf-8'),
     '/assets/tokens.css': (WEB / 'tokens.css', 'text/css; charset=utf-8'),
