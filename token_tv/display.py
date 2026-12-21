@@ -27,7 +27,9 @@ BRAND = {'claude': ('#d97757',), 'codex': ('#2f3aa8', '#9aa0ff'), 'grok': ('#f2f
          'copilot': ('#36d8b4', '#1fa7e2', '#2563eb'), 'antigravity': ('#e77345', '#94c45f', '#4f83f2')}
 FONT_MAIN = '/usr/share/fonts/truetype/dejavu/DejaVuSans'
 FONT_NUMBERS = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono'
-STYLES = ('pixel', 'digital', 'neon', 'retro', 'hud', 'space', 'gameboy', 'arcade', 'retro-dual', 'survival')
+SYSTEM2_STYLES = ('system2', 'system2-classic')
+MOMENT_STYLES = ('arcade', *SYSTEM2_STYLES)  # faces drawn with the agents' moments on (moments.overlay)
+STYLES = ('pixel', 'digital', 'neon', 'retro', 'hud', 'space', 'gameboy', 'arcade', 'retro-dual', 'survival', 'system2')
 # Gauge-only levels; labels/percentages always use TEXT, logos retain provider ink.
 GAUGE_LEVELS = ((50, '#76a99a'), (80, '#93c9b9'), (90, '#d1b275'), (101, '#d8877e'))
 STATUS = {'loading': 'WAIT', 'auth_required': 'LOGIN', 'identity_mismatch': 'CHECK',
@@ -291,6 +293,8 @@ PIXEL_GLYPHS = {
     '!': '00100/00100/00100/00100/00100/00000/00100',
     ':': '00000/01100/01100/00000/01100/01100/00000',
     ' ': '00000/00000/00000/00000/00000/00000/00000',
+    ',': '00000/00000/00000/00000/01100/00100/01000',
+    '=': '00000/00000/11111/00000/11111/00000/00000',
 }
 
 
@@ -421,7 +425,36 @@ def render_pixel(snapshot):
     return image
 
 
+def classic_assets():
+    # Recovered artwork stays outside the checkout and static demos.
+    override = os.environ.get('TOKENTV_SYSTEM2_ASSETS')
+    root = Path(override) if override else Path.home() / 'Library/Application Support/TokenTV/System2-cf30e0a'
+    if all((root / 'bitmaps' / (name + '.png')).is_file()
+           for name in ('menu-emblem', 'hard-drive', 'trash-empty', 'trash-full')):
+        return root
+    return None
+
+
+def live_styles():
+    return STYLES + ('system2-classic',) if classic_assets() else STYLES
+
+
 def render_page(snapshot, page=0, style='pixel', egg=None):
+    if style == 'system2-classic':
+        from token_tv.themes import system2_artwork
+        root = classic_assets()
+        if not root:
+            raise ValueError('Missing local System2 Classic artwork')
+        with system2_artwork(root):
+            return _render_page(snapshot, page, 'system2', egg)
+    if style == 'system2':
+        from token_tv.themes import system2_artwork
+        with system2_artwork(None):
+            return _render_page(snapshot, page, style, egg)
+    return _render_page(snapshot, page, style, egg)
+
+
+def _render_page(snapshot, page, style, egg):
     # Keep the former second-frame URL usable while publishing only one LCD image.
     if page not in (0, 1):
         raise IndexError('Unknown frame')
@@ -430,6 +463,14 @@ def render_page(snapshot, page=0, style='pixel', egg=None):
     if style == 'space':  # animated: returns GIF bytes
         from token_tv.space import render_space
         return render_space(snapshot)
+    if style == 'system2' and snapshot.get('boot'):  # TokenTV starting on System 2: its start-up, once (GIF bytes)
+        from token_tv.themes import render_system2_boot
+        return render_system2_boot(snapshot)
+    if style == 'system2':  # a moment plays as a short loop (GIF bytes); between moments, the still desk below
+        from token_tv.themes import render_system2_moving
+        moving = render_system2_moving(snapshot)
+        if moving is not None:
+            return moving
     if style == 'arcade':  # animated: the mascots act while their account is in use
         from token_tv.arcade import render_arcade
         return render_arcade(snapshot, egg=egg)

@@ -4,6 +4,7 @@ const THEMES = [
  {id:'digital', name:'Digital Terminal', eyebrow:'', title:'AI USAGE DASHBOARD', note:''},
  {id:'neon', name:'Neon Cyberpunk', eyebrow:'Today', title:'AI USAGE', note:''},
  {id:'retro', name:'Pixel Retro', eyebrow:'', title:'AI PROVIDERS', note:'USAGE DASHBOARD'},
+ {id:'system2', name:'System2', eyebrow:'', title:'Usage Monitor', note:''},
  {id:'hud', name:'Sci-Fi HUD', eyebrow:'', title:'AI PROVIDER USAGE', note:'Real-time usage monitor'}
 ];
 const STATUS = {ok:'Connected', loading:'Loading', auth_required:'Login needed', identity_mismatch:'Check identity', quota_unavailable:'Quota unavailable', stale:'OLD · Previous value', rate_limited:'Retry later', error:'Fetch failed'};
@@ -259,8 +260,24 @@ $('#clock-zone').textContent = new Intl.DateTimeFormat('en-US', {timeZoneName:'s
 function showClock(show) {$('#clock-panel').hidden = !show; $('#clock-toggle').setAttribute('aria-expanded', String(show)); if (show) {refreshDisplay(true); $('#close-clock').focus()} else $('#clock-toggle').focus()}
 $('#clock-toggle').onclick = () => showClock($('#clock-panel').hidden); $('#close-clock').onclick = () => showClock(false);
 let lastImageStyle = null, lastImageAt = 0, demoState = 'fresh';
+function systemMenu(open) {
+ $('#s2-item').hidden = !open;
+ $('#s2-menu').setAttribute('aria-expanded', String(open));
+}
+$('#s2-menu').onclick = () => systemMenu($('#s2-item').hidden);
+document.addEventListener('click', e => {if (!e.target.closest('#s2-menu')) systemMenu(false)});
+document.addEventListener('keydown', e => {
+ if (e.key === 'Escape' && !$('#s2-item').hidden) {systemMenu(false); $('#s2-menu').focus()}
+});
+$('#s2-info').onclick = $('#s2-item').onclick = () => {
+ systemMenu(false);
+ $('#s2-about').showModal();
+};
 function paintClock(forceImage = false) {
  const style = clockChoice || displayInfo?.style;
+ const system2 = style === 'system2' || style === 'system2-classic';
+ $('#s2-info').hidden = $('#s2-menu').hidden = !system2;
+ if (!system2) systemMenu(false);
  $('#clock-style').disabled = applying || !displayInfo; $('#apply').disabled = DEMO || applying || !displayInfo || (style === displayInfo.style && displayInfo.status !== 'error' && !clockError);
  $('#apply').textContent = applying ? 'Sending image…' : 'Apply to clock'; $('#apply').dataset.state = applying ? 'loading' : clockError || displayInfo?.status === 'error' ? 'error' : displayInfo?.status === 'ok' ? 'success' : 'default';
  $('#display-state').textContent = DEMO ? 'Demo · sample data' : clockError ? 'Could not apply. Please retry.' : !displayInfo ? 'Clock status unavailable' : style !== displayInfo.style ? 'Preview only · Apply to send' : displayInfo.status === 'queued' ? 'Sending image…' : displayInfo.status === 'error' ? (displayInfo.problem?.text || 'Clock upload failed. Please retry.') : displayInfo.status === 'preview_only' ? (displayInfo.problem?.text || 'Preview only · No clock connected') : 'Image sent · ' + styleName(displayInfo.applied_style);
@@ -313,7 +330,7 @@ $('#get-copy').onclick = async () => {
 };
 $('#get-runner').onclick = () => {runner = runner === 'npx' ? 'uvx' : 'npx'; paintSetup()};
 $('#get-it').oninput = paintSetup;
-const styleName = s => s === 'retro' ? 'Pixel Retro' : s === 'retro-dual' ? 'Pixel Retro Dual' : s === 'hud' ? 'Sci-Fi HUD' : s === 'survival' ? 'Survival HUD' : s === 'gameboy' ? 'Game Boy' : s ? s[0].toUpperCase() + s.slice(1) : 'Unknown';
+const styleName = s => s === 'system2' ? 'System2 Reimagined' : s === 'system2-classic' ? 'System2 Classic' : s === 'retro' ? 'Pixel Retro' : s === 'retro-dual' ? 'Pixel Retro Dual' : s === 'hud' ? 'Sci-Fi HUD' : s === 'survival' ? 'Survival HUD' : s === 'gameboy' ? 'Game Boy' : s ? s[0].toUpperCase() + s.slice(1) : 'Unknown';
 let displayPolling = false;
 async function refreshDisplay(forceImage = false) {if (displayPolling) return; displayPolling = true; try {const r = await fetch(DEMO ? '/demo-display.json' : '/display', {cache:'no-store'}); if (!r.ok) throw Error(); const data = await r.json(); const dirty = displayInfo && clockChoice !== displayInfo.style; displayInfo = data; if (!clockChoice || !dirty) clockChoice = data.style; const select = $('#clock-style'); if (!select.options.length) for (const s of [...data.styles].sort((a, b) => (b === 'arcade') - (a === 'arcade'))) {const o = el('option', styleName(s)); o.value = s; select.append(o)} select.value = clockChoice; paintClock(forceImage); if (DEMO && themeData && !lastThumbFrames) {lastThumbFrames = true; paintThemes()}} catch {$('#display-state').textContent = 'Clock status unavailable'} finally {displayPolling = false}}
 $('#clock-style').onchange = e => {clockChoice = e.target.value; clockError = false; paintClock(true); paintThemes()};
@@ -337,6 +354,7 @@ function paintThemes() {
  if (!themeData) return;
  $('#likes-as-of').textContent = themeData.last_attempt_at ? 'Last likes refresh: ' + day(themeData.last_attempt_at) : 'Likes not counted yet';
  for (const t of sortThemes(themeData.themes, themeSort)) {
+  if (t.id === 'system2' || t.id === 'system2-classic') t.name = styleName(t.id);
   const item = el('li', undefined, 'theme-card'); item.dataset.id = t.id;
   const usable = t.installed && !t.needs_update;
   const src = usable ? thumbSrc(t.id) : t.preview_url;

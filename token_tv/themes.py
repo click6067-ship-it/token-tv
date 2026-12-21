@@ -4,8 +4,11 @@ Each 240×240 frame shows one account per provider in three rows. Fonts are the
 bundled web fonts, gauges keep ten 10% cells, and each used-quota band is drawn as
 a two-tone gradient from its start colour to its tip (tokens.css lvl-*-2 → lvl-*).
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
 import functools
 import math
+import os
 import random
 from pathlib import Path
 
@@ -766,6 +769,1105 @@ def render_gameboy(data):
     return to_four_shades(cv.finish())
 
 
+SYS_BLACK, SYS_WHITE = (0, 0, 0), (255, 255, 255)
+SYS_MENUS = ((30, 'FILE'), (72, 'EDIT'), (114, 'VIEW'), (156, 'SPECIAL'))  # where each menu's title starts
+SYS_EMBLEM = ('..#.....#..', '...#...#...', '....#.#....', '.....#.....', '###########', '###########',
+              '##......#.#', '##......###', '##......#.#', '##......###', '###########', '###########')
+
+
+# Original proportional menu lettering. Each integer is one scanline, most significant ink bit at left.
+SYS_MENU_FONT = {
+    'F': (63, 48, 48, 48, 62, 48, 48, 48, 48),
+    'E': (63, 48, 48, 48, 62, 48, 48, 48, 63),
+    'V': (99, 99, 99, 99, 54, 54, 54, 28, 8),
+    'S': (30, 51, 48, 48, 30, 3, 3, 51, 30),
+    'G': (30, 51, 48, 48, 55, 51, 51, 51, 30),
+    'a': (14, 3, 15, 27, 27, 15),
+    'c': (15, 24, 24, 24, 24, 15),
+    'd': (3, 3, 3, 15, 27, 27, 27, 27, 15),
+    'e': (14, 27, 31, 24, 24, 15),
+    'i': (3, 3, 0, 3, 3, 3, 3, 3, 3),
+    'l': (3,) * 9,
+    'n': (30, 27, 27, 27, 27, 27),
+    'o': (14, 27, 27, 27, 27, 14),
+    'p': (30, 27, 27, 27, 27, 30, 24, 24),
+    's': (15, 24, 14, 3, 3, 30),
+    't': (12, 12, 31, 12, 12, 12, 12, 7),
+    'w': (99, 99, 107, 107, 62, 54),
+    'y': (27, 27, 27, 27, 27, 15, 3, 14),
+}
+
+
+@functools.lru_cache(maxsize=None)
+def sys_menu_title(name):
+    lines = [''] * 11
+    for letter in name.title():
+        glyph = SYS_MENU_FONT[letter]
+        width = max(glyph).bit_length()
+        top = 3 if letter in 'py' else 9 - len(glyph)
+        for y in range(len(lines)):
+            bits = glyph[y - top] if top <= y < top + len(glyph) else 0
+            lines[y] += format(bits, f'0{width}b').replace('1', '#') + '.'
+    return tuple(lines)
+
+
+def sys_menu_bar(draw, menus):
+    sys_put(draw, 10, 1, sys_art('menu-emblem', SYS_EMBLEM), opaque=False)
+    for start, name in menus:
+        sys_bitmap(draw, start, 2, sys_menu_title(name))
+
+
+def sys_pattern(level, x, y):
+    """1-bit fill patterns, lighter to darker: 25%, 50%, 75%, solid (the usage level shows as density)."""
+    if level == 0:
+        return x % 2 == 0 and y % 2 == 0
+    if level == 1:
+        return (x + y) % 2 == 0
+    if level == 2:
+        return not (x % 2 == 0 and y % 2 == 1)
+    return True
+
+
+def sys_fill(draw, box, level):
+    x0, y0, x1, y1 = box
+    draw.point([(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1) if sys_pattern(level, x, y)], fill=SYS_BLACK)
+
+
+def sys_gauge(draw, box, used, old):
+    """Ten 10% cells, each a black outline; filled with the level's pattern, hatched when old, dotted when unknown."""
+    x0, y0, x1, y1 = box
+    gap = 2
+    cell = (x1 - x0 + 1 - 9 * gap) / 10
+    level = None if used is None else 0 if used < 50 else 1 if used < 80 else 2 if used < 90 else 3
+    for i in range(10):
+        a, b = round(x0 + i * (cell + gap)), round(x0 + i * (cell + gap) + cell) - 1
+        if used is None:
+            draw.point([(x, y) for x in range(a, b + 1) for y in (y0, y1) if x % 2 == 0] +
+                       [(x, y) for x in (a, b) for y in range(y0, y1 + 1) if y % 2 == 0], fill=SYS_BLACK)
+            continue
+        draw.rectangle((a, y0, b, y1), outline=SYS_BLACK, fill=SYS_WHITE)
+        part = max(0.0, min(1.0, used / 10 - i))
+        if part > 0:
+            end = a + 1 + round((b - a - 2) * part) - 1
+            if end >= a + 1:
+                sys_fill(draw, (a + 1, y0 + 1, end, y1 - 1), level)
+                if old:  # an old reading: white diagonal gaps through the fill
+                    draw.point([(x, y) for x in range(a + 1, end + 1) for y in range(y0 + 1, y1) if (x + y) % 4 == 0],
+                               fill=SYS_WHITE)
+
+
+def sys_arrow(draw, box, direction):
+    """A scroll arrow box: a small outlined triangle pointing up, down, left or right."""
+    x0, y0, x1, y1 = box
+    draw.rectangle(box, outline=SYS_BLACK, fill=SYS_WHITE)
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    points = {'up': [(cx, cy - 3), (cx + 3, cy + 2), (cx - 3, cy + 2)],
+              'down': [(cx, cy + 3), (cx + 3, cy - 2), (cx - 3, cy - 2)],
+              'left': [(cx - 3, cy), (cx + 2, cy - 3), (cx + 2, cy + 3)],
+              'right': [(cx + 3, cy), (cx - 2, cy - 3), (cx - 2, cy + 3)]}[direction]
+    draw.polygon(points, outline=SYS_BLACK)
+
+
+def sys_window(draw, box, title, info=None, hscroll=False):
+    """A window: drop shadow, black frame, a striped title bar with a close box and the title on a white plate,
+    an optional info bar (three fields, like a disk window's item count and space), a vertical scroll bar and,
+    with `hscroll`, a horizontal one with the size box. Returns the content box."""
+    from token_tv.display import pixel_text
+    x0, y0, x1, y1 = box
+    draw.rectangle((x0 + 2, y0 + 2, x1 + 2, y1 + 2), fill=SYS_BLACK)
+    draw.rectangle(box, fill=SYS_WHITE, outline=SYS_BLACK)
+    bar = y0 + 18
+    for y in range(y0 + 4, bar - 2, 2):
+        draw.line((x0 + 3, y, x1 - 3, y), fill=SYS_BLACK)
+    draw.line((x0, bar, x1, bar), fill=SYS_BLACK)
+    draw.rectangle((x0 + 8, y0 + 4, x0 + 20, y0 + 14), fill=SYS_WHITE)
+    draw.rectangle((x0 + 10, y0 + 5, x0 + 18, y0 + 13), outline=SYS_BLACK, fill=SYS_WHITE)
+    width = len(title) * 12 - 2
+    cx = (x0 + x1) // 2
+    draw.rectangle((cx - width // 2 - 6, y0 + 3, cx + width // 2 + 6, bar - 2), fill=SYS_WHITE)
+    pixel_text(draw, (cx, y0 + 3), title, scale=2, color=SYS_BLACK, align='center')
+    top = bar + 1
+    if info:
+        left, middle, right = info
+        # Keep the centre field clear of both neighbours, even with OLD or long resets.
+        if (len(left) + len(middle) + len(right) + 2) * 6 > x1 - x0 - 10:
+            right = ''
+        middle_x = max(x0 + 6 + 6 * len(left) + 5, cx - len(middle) * 3)
+        middle_x = min(middle_x, x1 - 6 - 6 * (len(right) + len(middle)) - 5)
+        pixel_text(draw, (x0 + 6, top + 3), left, color=SYS_BLACK)
+        pixel_text(draw, (middle_x, top + 3), middle, color=SYS_BLACK)
+        pixel_text(draw, (x1 - 6, top + 3), right, color=SYS_BLACK, align='right')
+        draw.line((x0, top + 12, x1, top + 12), fill=SYS_BLACK)
+        draw.line((x0, top + 14, x1, top + 14), fill=SYS_BLACK)
+        top += 15
+    sb = 11
+    low = y1 - sb if hscroll else y1
+    draw.rectangle((x1 - sb, top - 1, x1, low), outline=SYS_BLACK, fill=SYS_WHITE)
+    sys_arrow(draw, (x1 - sb, top - 1, x1, top - 1 + sb), 'up')
+    sys_arrow(draw, (x1 - sb, low - sb, x1, low), 'down')
+    if hscroll:
+        draw.rectangle((x0, y1 - sb, x1 - sb, y1), outline=SYS_BLACK, fill=SYS_WHITE)
+        sys_arrow(draw, (x0, y1 - sb, x0 + sb, y1), 'left')
+        sys_arrow(draw, (x1 - 2 * sb, y1 - sb, x1 - sb, y1), 'right')
+        draw.rectangle((x1 - sb, y1 - sb, x1, y1), outline=SYS_BLACK, fill=SYS_WHITE)  # the size box
+        draw.rectangle((x1 - sb + 2, y1 - sb + 2, x1 - 4, y1 - 4), outline=SYS_BLACK)
+        draw.rectangle((x1 - sb + 4, y1 - sb + 4, x1 - 2, y1 - 2), outline=SYS_BLACK, fill=SYS_WHITE)
+    return x0 + 6, top + 3, x1 - sb - 5, low - 4
+
+
+def sys_bot(image, provider, box, ink=SYS_BLACK, detail=SYS_WHITE):
+    x, y, w, h = box
+    sprite = bot_sprite(provider, w, h, ink, detail)
+    image.paste(sprite, (x + (w - sprite.width) // 2, y + (h - sprite.height) // 2), sprite)
+
+
+def sys_icon_label(draw, cx, y, text, selected=False):
+    """A desktop icon's name on its own plate: white, or black with white letters when selected."""
+    from token_tv.display import pixel_text
+    width = len(text) * 6 - 1
+    draw.rectangle((cx - width // 2 - 2, y - 1, cx + width // 2 + 2, y + 8), fill=SYS_BLACK if selected else SYS_WHITE)
+    pixel_text(draw, (cx, y), text, color=SYS_WHITE if selected else SYS_BLACK, align='center')
+
+
+def sys_desktop(image, draw, provider):
+    """The right edge of the desk: the service's bot as a selected volume, a hard drive and the trash."""
+    from token_tv.display import SHORT_NAME
+    cx = 213
+    draw.rectangle((197, 23, 229, 49), fill=SYS_WHITE)
+    sys_bot(image, provider, (199, 25, 28, 22))
+    sys_icon_label(draw, cx, 53, SHORT_NAME.get(provider, provider.upper())[:6], selected=True)
+    sys_desk_icon(draw, sys_art('hard-drive', SYS_DRIVE), 122)
+    sys_icon_label(draw, cx, 126, 'DISK')
+    sys_desk_icon(draw, sys_art('trash-empty', SYS_TRASH), 202)
+    sys_icon_label(draw, cx, 206, 'TRASH')
+
+
+def sys_info(row, wins):
+    """The info bar's three fields, like a disk window's 'items · in disk · available'."""
+    if not wins:
+        return reading(row, None)[1], '', '0 WINDOWS'
+    fields = []
+    for value in wins:
+        used, period, old, reset = reading(row, value)
+        fields.append(f"{period} {number_text(used)}{'%' if used is not None else ''}{' OLD' if old else ''}")
+    if len(wins) == 1:
+        reset = reading(row, wins[0])[3]
+        fields.append('RESET ' + reset.replace(' ', '') if reset != '--' else '')
+    total = len(row['windows'])
+    return fields[0], fields[1], f"{total} WINDOW{'S' if total != 1 else ''}"
+
+
+def render_system2(snapshot):
+    """A 1-bit desktop: a dithered grey desk, a menu bar, and a window per account with a striped title bar."""
+    from token_tv.display import fit_pixel, pixel_text
+    image = Image.new('RGB', (SIZE, SIZE), SYS_WHITE)
+    draw = ImageDraw.Draw(image)
+    sys_fill(draw, (0, 0, SIZE - 1, SIZE - 1), 1)
+    draw.rectangle((0, 0, SIZE - 1, 13), fill=SYS_WHITE)
+    draw.line((0, 14, SIZE, 14), fill=SYS_BLACK)
+    sys_menu_bar(draw, SYS_MENUS)
+    rows = overview_rows(snapshot)
+    for sl, row in zip(slots(len(rows), top=20, pitch=74, height=70), rows):
+        y, h, count = sl.y, sl.h, sl.count
+        wins = shown_windows(row, count)
+        if count == 1:  # one account: a big window, and the desk's icons beside it
+            sys_desktop(image, draw, row['provider'])
+            box = (5, 20, 184, 235)
+        else:
+            box = (5, y, 232, y + h - 3)
+        title = fit_pixel(account_label(row), 2, box[2] - box[0] - 60)
+        cx0, cy0, cx1, cy1 = sys_window(draw, box, title, info=sys_info(row, wins) if count <= 2 else None,
+                                         hscroll=count <= 2)
+        icon = round(26 * sl.icon) if count in (2, 3) else 0
+        if icon:
+            sys_bot(image, row['provider'], (cx0, cy0 + 2, icon, round(icon * .85)))
+        x0 = cx0 + icon + 8 if icon else cx0
+        if len(wins) == 2:  # room for both windows: 5H above WEEK
+            line = (cy1 - cy0) / 2
+            big = count == 1
+            scale, gh = (3, 8) if big else (2, 5)
+            block = 7 * scale + 4 + gh
+            for i, value in enumerate(wins):
+                used, period, old, reset = reading(row, value)
+                ly = round(cy0 + i * line + (line - block) / 2)
+                label = period + (' OLD' if old else '')
+                number = number_text(used) + ('%' if used is not None else '')
+                reset = reset.replace(' ', '')
+                small = 2 if big and (len(label) + len(reset)) * 12 + len(number) * 18 + 8 <= cx1 - x0 else 1
+                pixel_text(draw, (x0, ly + 7 * (scale - small)), label, scale=small, color=SYS_BLACK)
+                nx = x0 + (len(label) * 6 + 2) * small + 4
+                pixel_text(draw, (nx, ly), number, scale=scale, color=SYS_BLACK)
+                pixel_text(draw, (cx1, ly + 7 * (scale - small)), reset, scale=small, color=SYS_BLACK,
+                           align='right')
+                gy = ly + 7 * scale + 4
+                sys_gauge(draw, (x0, gy, cx1, gy + gh), used, old)
+            continue
+        used, period, old, reset = reading(row, wins[0] if wins else None)
+        number = number_text(used) + ('%' if used is not None else '')
+        if count == 1:  # one window, room to spare: the number, the gauge, then when it resets
+            pixel_text(draw, (cx0, cy0 + 8), number, scale=5, color=SYS_BLACK)
+            label = period + (' OLD' if old else '')
+            pixel_text(draw, (cx1, cy0 + 46), label, scale=1, color=SYS_BLACK, align='right')
+            gy = cy0 + 8 + 35 + 14
+            sys_gauge(draw, (cx0, gy, cx1, gy + 12), used, old)
+            if used is not None and reset != '--':
+                pixel_text(draw, (cx0, gy + 28), 'RESETS IN', scale=2, color=SYS_BLACK)
+                pixel_text(draw, (cx0, gy + 48), reset.replace(' ', ''), scale=3, color=SYS_BLACK)
+            continue
+        scale, small = (3, 2) if count < 4 else (2, 1)
+        pixel_text(draw, (x0, cy0 + 2), number, scale=scale, color=SYS_BLACK)
+        side = period + (' OLD' if old else '') + (' ' + reset.replace(' ', '') if used is not None and reset != '--' else '')
+        if x0 + (len(number) * 6 - 1) * scale + 8 > cx1 - (len(side) * 6 - 1) * small:
+            small = 1  # a long side note steps down a size rather than run into the number
+        pixel_text(draw, (cx1, cy0 + 2 + 7 * (scale - small)), side, scale=small, color=SYS_BLACK, align='right')
+        gh = 7 if count < 4 else 5
+        sys_gauge(draw, (cx0, cy1 - gh, cx1, cy1), used, old)
+    sys_moments(image, draw, snapshot, rows)
+    return image
+
+
+# --- System 2's moments: Claude Code's, as classic desktop moments ------------------------------------------------
+
+SYS_WINDOW_LENGTH = {'5H': 5 * 3600, 'WEEK': 7 * 86400}
+SYS_FRESH = 3 * 60  # a window that began this recently has just come back: the happy computer
+
+
+def sys_claude_moment(rows):
+    """(the moment on Claude's rows or None, Claude Code's thinking word or None)."""
+    for row in rows:
+        if row.get('provider') == 'claude' and (row.get('moment') or row.get('word')):
+            return row.get('moment'), row.get('word')
+    return None, None
+
+
+def sys_fresh_window(snapshot, rows):
+    """The row whose limit has just come back (a 5-hour or weekly window whose reset is nearly its whole length
+    away), or None."""
+    import time
+    now = snapshot.get('pace_at') or time.time()
+    for row in rows:
+        if row.get('status') != 'ok':
+            continue
+        for value in row.get('windows', []):
+            length, at = SYS_WINDOW_LENGTH.get(value.get('label')), value.get('resets_at')
+            if length and at and at - now >= length - SYS_FRESH:
+                return row
+    return None
+
+
+def sys_dialog(draw, box):
+    """An alert box: white, a black frame, a drop shadow and an inner frame three pixels in."""
+    x0, y0, x1, y1 = box
+    draw.rectangle((x0 + 2, y0 + 2, x1 + 2, y1 + 2), fill=SYS_BLACK)
+    draw.rectangle(box, fill=SYS_WHITE, outline=SYS_BLACK)
+    draw.rectangle((x0 + 3, y0 + 3, x1 - 3, y1 - 3), outline=SYS_BLACK, width=2)
+
+
+def sys_button(draw, box, text, default=False):
+    """A rounded push button; the default one wears a heavy ring around it."""
+    from token_tv.display import pixel_text
+    x0, y0, x1, y1 = box
+    if default:
+        draw.rounded_rectangle((x0 - 3, y0 - 3, x1 + 3, y1 + 3), radius=7, outline=SYS_BLACK, width=2)
+    draw.rounded_rectangle(box, radius=5, outline=SYS_BLACK, fill=SYS_WHITE)
+    pixel_text(draw, ((x0 + x1) // 2, (y0 + y1) // 2 - 3), text, color=SYS_BLACK, align='center')
+
+
+def sys_icon(draw, x, y, rows):
+    """An icon on the desk: its ink in black over its mask in white (everything the outline closes in), so the desk's
+    grey never shows through it, as the classic desktop draws them."""
+    h, w = len(rows), len(rows[0])
+    outside, stack = set(), [(c, r) for c in range(w) for r in (0, h - 1)] + [(c, r) for r in range(h) for c in (0, w - 1)]
+    while stack:  # what the outside reaches without crossing ink
+        c, r = stack.pop()
+        if (c, r) in outside or not (0 <= c < w and 0 <= r < h) or rows[r][c] == '#':
+            continue
+        outside.add((c, r))
+        stack += [(c + 1, r), (c - 1, r), (c, r + 1), (c, r - 1)]
+    draw.point([(x + c, y + r) for r in range(h) for c in range(w) if rows[r][c] != '#' and (c, r) not in outside],
+               fill=SYS_WHITE)
+    sys_bitmap(draw, x, y, rows)
+
+
+def sys_bitmap(draw, x, y, rows, scale=1):
+    for yy, line in enumerate(rows):
+        for xx, bit in enumerate(line):
+            if bit == '#':
+                draw.rectangle((x + xx * scale, y + yy * scale, x + xx * scale + scale - 1, y + yy * scale + scale - 1),
+                               fill=SYS_BLACK)
+
+
+SYS_CAUTION = ('.....##.....', '....#..#....', '....#..#....', '...#.##.#...', '...#.##.#...', '..#..##..#..',
+               '..#..##..#..', '.#...##...#.', '.#........#.', '#....##....#', '#....##....#', '############')
+
+
+# The desk's 1-bit icons and alerts' pictures, original drawings in the spirit of mid-80s desktops (drawn from shapes,
+# not traced): a drive, a wire basket, a cartoon bomb, an hourglass.
+SYS_DRIVE = ('................................', '................................', '................................',
+             '................................', '................................', '................................',
+             '....#########################...', '...#.........................#..', '...#..........................#.',
+             '..#...........................#.', '.###############################', '.#.............................#',
+             '.#.............................#', '.#.............................#', '.#...##################..###...#',
+             '.#...##################..###...#', '.#...##################..###...#', '.#.............................#',
+             '.#.............................#', '.#.............................#', '.#.............................#',
+             '.#...#..#..#..#..#..#..#..#....#', '.#...#..#..#..#..#..#..#..#....#', '.#...#..#..#..#..#..#..#..#....#',
+             '.#...#..#..#..#..#..#..#..#....#', '.#...#..#..#..#..#..#..#..#....#', '.#.............................#',
+             '.#.............................#', '.###############################', '..#############################.',
+             '................................', '................................') + ('#...#......................#...#',) * 16 + ('.##############################.',)
+SYS_BOMB = ('..........................#.#.#', '...........................###.', '........................####.##',
+            '.........................#.###.', '......................#..##.#.#', '.....................####...#..',
+            '....................#####...#..', '..................########.....', '.................##########....',
+            '...........###############.....', '........#################......', '.......#################.......',
+            '......#################........', '.....#####..############.......', '....#####...#############......',
+            '...#####..################.....', '...####..#################.....', '..####..###################....',
+            '..####..###################....', '..#########################....', '..#########################....',
+            '..#########################....', '..#########################....', '..#########################....',
+            '...#######################.....', '...#######################.....', '....#####################......',
+            '.....###################.......', '......#################........', '.......###############.........',
+            '........#############..........', '...........#######.............')
+SYS_HOURGLASS = ('###########', '.#########.', '..#######..', '...#####...', '....###....', '.....#.....',
+                 '.....#.....', '....#.#....', '...#...#...', '..#.....#..', '.#.......#.', '###########')
+SYS_HOURGLASS_STEPS = (  # its sand running from the top bulb to the bottom, for the thinking animation
+    ('###########', '.#########.', '..#######..', '...#####...', '....###....', '.....#.....', '.....#.....', '....#.#....', '...#...#...', '..#.....#..', '.#.......#.', '###########'),
+    ('###########', '.#########.', '..#######..', '...#####...', '....###....', '.....#.....', '.....#.....', '....###....', '...#...#...', '..#.....#..', '.#.......#.', '###########'),
+    ('###########', '.#.......#.', '..#######..', '...#####...', '....###....', '.....#.....', '.....#.....', '....#.#....', '...#.#.#...', '..#.....#..', '.#########.', '###########'),
+    ('###########', '.#.......#.', '..#.....#..', '...#####...', '....###....', '.....#.....', '.....#.....', '....#.#....', '...#...#...', '..#######..', '.#########.', '###########'),
+    ('###########', '.#.......#.', '..#.....#..', '...#####...', '....###....', '.....#.....', '.....#.....', '....###....', '...#...#...', '..#######..', '.#########.', '###########'),
+    ('###########', '.#.......#.', '..#.....#..', '...#####...', '....###....', '.....#.....', '.....#.....', '....#.#....', '...#.#.#...', '..#######..', '.#########.', '###########'),
+    ('###########', '.#.......#.', '..#.....#..', '...#...#...', '....###....', '.....#.....', '.....#.....', '....#.#....', '...#####...', '..#######..', '.#########.', '###########'),
+    ('###########', '.#.......#.', '..#.....#..', '...#...#...', '....#.#....', '.....#.....', '.....#.....', '....###....', '...#####...', '..#######..', '.#########.', '###########'))
+SYS_TRASH = ('........................', '........................', '########################',
+             '#......................#', '########################', '.#.#....#....#....#...#.',
+             '.##.#..#.#..#.#..#.#..#.', '.#...##...##...##...###.', '.#...##...##...##...###.',
+             '.##.#..#.#..#.#..#.#..#.', '..##....#....#....#..#..', '..#.#..#.#..#.#..#.#.#..',
+             '..#..##...##...##...##..', '..#..##...##...##...##..', '..#.#..#.#..#.#..#.#.#..',
+             '..##....#....#....#..#..', '..#.#..#.#..#.#..#.#.#..', '..#..##...##...##...##..',
+             '..#..##...##...##...##..', '...##..#.#..#.#..#.##...', '...#....#....#....#.#...',
+             '...##..#.#..#.#..#.##...', '...#.##...##...##...#...', '...#.##...##...##...#...',
+             '...##..#.#..#.#..#.##...', '...#....#....#....#.#...', '...##..#.#..#.#..#.##...',
+             '....###...##...##..#....', '....###...##...##..#....', '....#..#.#..#.#..#.#....',
+             '....#...#....#....##....', '....################....')
+SYS_TRASH_FULL = (  # the basket with crumpled paper rising out of it
+    '..............###.......', '....#####...##...##.....', '...#.....#..#.....#.....',
+    '..#.......##..##...#....', '.#.........#.#....###...', '.#...##...###...##...##.',
+    '.#.##...##...##.#.....#.', '.#.....##.....##..##...#', '.#.....#..##...#.#.....#',
+    '..#....#.#.....#....#..#', '...#...#....#..##.....#.', '########################',
+    '#......................#', '########################', '.#.#....#....#....#...#.',
+    '.##.#..#.#..#.#..#.#..#.', '.#...##...##...##...###.', '.#...##...##...##...###.',
+    '.##.#..#.#..#.#..#.#..#.', '..##....#....#....#..#..', '..#.#..#.#..#.#..#.#.#..',
+    '..#..##...##...##...##..', '..#..##...##...##...##..', '..#.#..#.#..#.#..#.#.#..',
+    '..##....#....#....#..#..', '..#.#..#.#..#.#..#.#.#..', '..#..##...##...##...##..',
+    '..#..##...##...##...##..', '...##..#.#..#.#..#.##...', '...#....#....#....#.#...',
+    '...##..#.#..#.#..#.##...', '...#.##...##...##...#...', '...#.##...##...##...#...',
+    '...##..#.#..#.#..#.##...', '...#....#....#....#.#...', '...##..#.#..#.#..#.##...',
+    '....###...##...##..#....', '....###...##...##..#....', '....#..#.#..#.#..#.#....',
+    '....#...#....#....##....', '....################....')
+
+
+def sys_alert_needs(draw, level):
+    """Claude Code is waiting on you: a caution alert with OK and Cancel; longer waits say so louder."""
+    from token_tv.display import pixel_text
+    sys_dialog(draw, (22, 70, 217, 168))
+    sys_bitmap(draw, 34, 84, SYS_CAUTION, 2)
+    lines = {2: ('STILL WAITING...', 'CLAUDE IS PAUSED.'), 3: ('HEY!', 'CLAUDE NEEDS AN ANSWER.')}.get(
+        level, ('CLAWD NEEDS YOU.', 'ALLOW THIS ACTION?'))
+    pixel_text(draw, (66, 88), lines[0], scale=1 if len(lines[0]) > 12 else 2, color=SYS_BLACK)
+    pixel_text(draw, (66, 108), lines[1], color=SYS_BLACK)
+    sys_button(draw, (66, 138, 126, 156), 'CANCEL')
+    sys_button(draw, (144, 138, 204, 156), 'OK', default=True)
+
+
+def sys_alert_bomb(draw):
+    """A tool call failed: the system error alert, bomb and all."""
+    from token_tv.display import pixel_text
+    sys_dialog(draw, (18, 76, 221, 164))
+    sys_put(draw, 27, 88, sys_art('bomb', SYS_BOMB), opaque=False)
+    pixel_text(draw, (64, 92), 'SORRY, A SYSTEM ERROR', color=SYS_BLACK)
+    pixel_text(draw, (64, 104), 'OCCURRED.', color=SYS_BLACK)
+    pixel_text(draw, (64, 120), 'ID = 02', color=SYS_BLACK)
+    sys_button(draw, (140, 138, 204, 154), 'RESTART', default=True)
+
+
+# 'hello' in an original looping script (one pen stroke along points chosen for it, then a full stop): 180x76, each
+# row as hex, its first SYS_HELLO_W bits the pixels left to right.
+SYS_HELLO_W = 180
+SYS_HELLO = (
+    '0000007f8000000000000001f8001f800000000000000',
+    '000001ffe000000000000007fe007fe00000000000000',
+    '000003fff00000000000000fff00fff00000000000000',
+    '000007fff80000000000001fff81fff80000000000000',
+    '00000ffffc0000000000003fffc3fffc0000000000000',
+    '00001ffffc0000000000007fffe7fffe0000000000000',
+    '00001ffffe0000000000007fffe7fffe0000000000000',
+    '00003ff1fe000000000000ffdfeffdfe0000000000000',
+    '00003fc1fe000000000000ff0feff0fe0000000000000',
+    '00007fc0ff000000000000ff0ffff0ff0000000000000',
+    '00007f80ff000000000001fe0fffe0ff0000000000000',
+    '00007f80ff000000000001fe0fffe0ff0000000000000',
+    '00007f007f000000000001fc0fffc0ff0000000000000',
+    '0000ff00ff000000000001fc0fffc0ff0000000000000',
+    '0000ff00ff000000000001fc0fffc0fe0000000000000',
+    '0000fe00ff000000000003fc0fffc0fe0000000000000',
+    '0000fe00fe000000000003fc0fffc0fe0000000000000',
+    '0001fe01fe000000000003f81fff81fe0000000000000',
+    '0001fe01fe000000000003f81fff81fe0000000000000',
+    '0001fe03fc000000000003f81fff81fc0000000000000',
+    '0001fc03fc000000000003f81fff81fc0000000000000',
+    '0001fc07f8000000000003f83fff83fc0000000000000',
+    '0001fc07f8000000000007f83fff83fc0000000000000',
+    '0003fc0ff8000000000007f83fff83f80000000000000',
+    '0003fc0ff0000000000007f03fff07f80000000000000',
+    '0003f81ff0000000000007f07fff07f80000000000000',
+    '0003f81fe0000000000007f07fff07f80000000000000',
+    '0003f83fe0000000000007f07f7f07f00000000000000',
+    '0003f83fc0000000000007f0ff7f0ff00000000000000',
+    '0003f87fc0000000000007f0ff7f0ff00000000000000',
+    '0003f87f80000000000007f1fe7f1fe00000000000000',
+    '0003f8ff8000000000000ff1feff1fe00000000000000',
+    '0007f8ff000000007e000ff1fcff1fc00000000000000',
+    '0007f9ff00000001ff800ff3fcff3fc00000000000000',
+    '0007f3fe00000003ffc00fe3fcfe3fc00003800000000',
+    '0007f3fc00000007ffe00fe3fcfe3fc0001ff00000000',
+    '0007f7f80000000ffff00fe7f8fe7f80007ffc0000000',
+    '0007f7fff000001ffff80feff8fe7f8000ffff80fc000',
+    '0007fffff800003ffff80feff0feff0001fffffffe000',
+    '0007fffffc00003ffffc0feff0feff0007ffffffff000',
+    '0007fffffe00007fc3fc0fffe0fefe000fffffffff000',
+    '0007ffffff00007f83fc0fffe0fffe001fffffffff000',
+    '000fffffff8000ff03fc0fffc0fffe003ffffffffe000',
+    '000fffffffc000ff03fc0fffc0fffc007ffffffffc000',
+    '000ffffc7fc001fe07f80fff80fffc007ffe0fffc0000',
+    '000ffff01fe001fe07f80fff80fff800fff80ffc00000',
+    '000fffe01fe001fc0ff80fff80fff801ffe007f800000',
+    '000fffe00ff003fc1ff00fff00fff001ffc003fc00000',
+    '000fffc00ff003fc1ff00ffe00fff003ff8003fc00000',
+    '000fffc007f003fc3fe00ffe00ffe003ff0001fc00000',
+    '000fff8007f003f87fc00ffc00ffe003ff0001fc00000',
+    '001fff0007f003fdffc00ffc00ffc003ff0001fc00000',
+    '001fff0007f003ffff800ffc00ffc007fe0001fc00000',
+    '003fff0007f003ffff000ff800ffc007fe0001fc00000',
+    '007ffe0007f001fffc000ff000ff8007fe0001fc00000',
+    '01fffe000ff001fff8001ff000ff800ffe0003fc00000',
+    '03fffe000ff001fff0001fe000ff000ffe0003fc00000',
+    '07fffc000ff001ffe0003ff001ff001ffe0003fc00000',
+    '0ffffc000fe001ffc0007ff001ff001ffe0003f800000',
+    '3ffffc000fe007ff8000fff003ff003fff0007f800000',
+    '7ffffc000fe00fff0000fff807ff807fff0007f8001e0',
+    'fffff8000ff01fff8001fff807ff80ffff800ff0003f0',
+    'ffdff8000ff07fffc007fffc0fffc1ffffe01ff0007f8',
+    'ff9ff80007f8fffffc1ffffe3fffe3ff3ff07ff000ffc',
+    'ff1ff80007fffffffffffffffffffffe1fffffe000ffc',
+    'fc1ff00007ffffdffffff9ffffdffffc0fffffc000ffc',
+    'f81ff00003ffff0ffffff0ffffcffff807ffff8000ffc',
+    '701ff00001fffe07ffffe07fff87fff003ffff00007f8',
+    '001fe00000fff803ffff803fff03ffe001fffe00003f0',
+    '000fe000007ff000ffff001ffc01ffc000fff800001e0',
+    '0007c000003fc0001ffc000ff800ff00003ff00000000',
+    '000380000007000000000001c0001c000007800000000',
+    '000000000000000000000000000000000000000000000',
+    '000000000000000000000000000000000000000000000',
+    '000000000000000000000000000000000000000000000',
+    '000000000000000000000000000000000000000000000',
+)
+
+
+SYS_HELLO_ROWS = tuple(bin(int(row, 16))[2:].zfill(len(row) * 4)[:SYS_HELLO_W].replace('0', '.').replace('1', '#')
+                       for row in SYS_HELLO)
+
+
+# A limit came back: the whole screen becomes a paint program's window with hello written on its canvas, as on
+# the paint programs of mid-80s desks.
+SYS_PAINT_MENUS = ((26, 'FILE'), (62, 'EDIT'), (98, 'GOODIES'), (152, 'FONT'), (188, 'STYLE'))
+SYS_PATTERNS = (  # the pattern palette: each a test on (x, y) over an 8x8 tile
+    lambda x, y: True, lambda x, y: (x + y) % 2 == 0, lambda x, y: x % 2 == 0 and y % 2 == 0,
+    lambda x, y: not (x % 2 == 0 and y % 2 == 1), lambda x, y: y % 2 == 0, lambda x, y: x % 2 == 0,
+    lambda x, y: (x + y) % 4 == 0, lambda x, y: (x - y) % 4 == 0, lambda x, y: y % 4 == 0 or (x + (y // 4) * 4) % 8 == 0,
+    lambda x, y: x % 4 == 0 and y % 4 == 0, lambda x, y: (x % 4 == 0) != (y % 4 == 0), lambda x, y: (x * y) % 5 == 1,
+    lambda x, y: (x + y) % 3 == 0, lambda x, y: x % 3 == 0 or y % 3 == 0, lambda x, y: (x // 2 + y // 2) % 2 == 0,
+    lambda x, y: y % 3 == 0, lambda x, y: (x % 8 < 4) == (y % 8 < 4), lambda x, y: False,
+)
+
+
+def sys_tool(draw, box, tool, selected=False):
+    """One tool of the palette, drawn small: its cell, and the cell inverted when it is the one in hand."""
+    x0, y0, x1, y1 = box
+    ink, paper = (SYS_WHITE, SYS_BLACK) if selected else (SYS_BLACK, SYS_WHITE)
+    draw.rectangle(box, fill=paper, outline=SYS_BLACK)
+    a, b, c, d = x0 + 3, y0 + 3, x1 - 3, y1 - 3
+    if tool == 'marquee':
+        draw.point([(x, y) for x in range(a, c + 1) for y in (b, d) if x % 2 == 0] +
+                   [(x, y) for x in (a, c) for y in range(b, d + 1) if y % 2 == 0], fill=ink)
+    elif tool == 'lasso':
+        draw.ellipse((a, b, c, d - 3), outline=ink)
+        draw.line((a + 2, d - 3, a + 1, d), fill=ink)
+    elif tool == 'hand':
+        draw.rectangle((a + 1, b + 3, c - 1, d), outline=ink)
+        for x in range(a + 1, c, 2):
+            draw.line((x, b, x, b + 3), fill=ink)
+    elif tool == 'text':
+        from token_tv.display import pixel_text
+        pixel_text(draw, ((a + c) // 2, b), 'A', color=ink, align='center')
+    elif tool == 'bucket':
+        draw.polygon([(a + 3, b), (c, b + 3), (a + 3, d), (a, b + 3)], outline=ink)
+        draw.line((c, b + 4, c, d), fill=ink)
+    elif tool == 'spray':
+        draw.rectangle((a + 3, b + 3, c, d), outline=ink)
+        draw.point([(a, b), (a + 2, b + 1), (a, b + 2), (a + 1, b + 4)], fill=ink)
+    elif tool == 'brush':
+        draw.line((a, d, c, b), fill=ink, width=2)
+    elif tool == 'pencil':
+        draw.line((a, d, c - 1, b + 1), fill=ink)
+        draw.line((a + 2, d, c, b + 2), fill=ink)
+    elif tool == 'line':
+        draw.line((a, d, c, b), fill=ink)
+    elif tool == 'eraser':
+        draw.polygon([(a, b + 3), (a + 3, b), (c, b), (c - 3, b + 3)], outline=ink)
+        draw.rectangle((a, b + 3, c - 3, d), outline=ink)
+    elif tool in ('rect', 'rect-fill'):
+        draw.rectangle((a, b + 1, c, d - 1), outline=ink, fill=ink if tool == 'rect-fill' else None)
+    elif tool in ('round', 'round-fill'):
+        draw.rounded_rectangle((a, b + 1, c, d - 1), radius=2, outline=ink, fill=ink if tool == 'round-fill' else None)
+    elif tool in ('oval', 'oval-fill'):
+        draw.ellipse((a, b + 1, c, d - 1), outline=ink, fill=ink if tool == 'oval-fill' else None)
+    elif tool == 'curve':
+        draw.arc((a, b, c + 4, d + 4), 180, 270, fill=ink)
+        draw.arc((a - 4, b, c, d), 0, 90, fill=ink)
+    elif tool == 'polygon':
+        draw.polygon([(a, d), (a + 2, b), (c, b + 3), (c - 2, d)], outline=ink)
+
+
+SYS_TOOLS = ('marquee', 'lasso', 'hand', 'text', 'bucket', 'spray', 'brush', 'pencil', 'line', 'eraser',
+             'rect', 'rect-fill', 'round', 'round-fill', 'oval', 'oval-fill', 'curve', 'polygon')
+
+
+def sys_paint_hello(image, draw, back=None):
+    """The paint program's screen: its menus, a window named for TokenTV with the tools, line widths and patterns
+    round a canvas, and on the canvas hello, then which service can be used again."""
+    from token_tv.display import pixel_text
+    draw.rectangle((0, 0, SIZE - 1, SIZE - 1), fill=SYS_WHITE)
+    draw.line((0, 14, SIZE, 14), fill=SYS_BLACK)
+    sys_menu_bar(draw, SYS_PAINT_MENUS)
+    # The window: striped title bar, close box, 'UNTITLED' on its plate.
+    x0, y0, x1, y1 = 1, 17, 238, 238
+    draw.rectangle((x0, y0, x1, y1), outline=SYS_BLACK, fill=SYS_WHITE)
+    bar = y0 + 12
+    for y in range(y0 + 3, bar - 1, 2):
+        draw.line((x0 + 2, y, x1 - 2, y), fill=SYS_BLACK)
+    draw.line((x0, bar, x1, bar), fill=SYS_BLACK)
+    draw.rectangle((x0 + 6, y0 + 2, x0 + 16, y0 + 10), fill=SYS_WHITE)
+    draw.rectangle((x0 + 7, y0 + 2, x0 + 15, y0 + 10), outline=SYS_BLACK)
+    draw.rectangle((95, y0 + 1, 144, bar - 1), fill=SYS_WHITE)
+    pixel_text(draw, (120, y0 + 3), 'TOKENTV', color=SYS_BLACK, align='center')
+    # The tool palette, two small columns down the left; the brush is in hand.
+    for i, tool in enumerate(SYS_TOOLS):
+        col, row = i % 2, i // 2
+        sys_tool(draw, (3 + col * 12, bar + 3 + row * 12, 14 + col * 12, bar + 14 + row * 12), tool, tool == 'brush')
+    # The line widths under it, the second one ticked.
+    ly = bar + 3 + 9 * 12 + 8
+    for i, width in enumerate((1, 2, 3, 4, 5)):
+        y = ly + i * 6
+        if i == 1:
+            draw.line((3, y, 5, y + 2, 8, y - 1), fill=SYS_BLACK)
+        draw.rectangle((11, y - width // 2, 26, y - width // 2 + width - 1), fill=SYS_BLACK)
+    # The canvas, framed and roomy, with hello in the middle of it and who is back under it.
+    cx0, cy0, cx1, cy1 = 30, bar + 3, 236, 215
+    draw.rectangle((cx0, cy0, cx1, cy1), outline=SYS_BLACK, fill=SYS_WHITE)
+    mid = (cx0 + cx1) // 2
+    hello = sys_art('hello', SYS_HELLO_ROWS)
+    hello_w, hello_h = sys_art_size(hello)
+    sys_put(draw, mid - hello_w // 2, cy0 + 30, hello, opaque=False)
+    if back is not None:
+        from token_tv.display import SHORT_NAME
+        name = SHORT_NAME.get(back['provider'], back['provider'].upper())
+        pixel_text(draw, (mid, cy0 + 30 + hello_h + 14), 'YOU CAN USE ' + name + ' AGAIN', color=SYS_BLACK,
+                   align='center')
+    # The pattern palette along the bottom, small: the pattern in use, then two rows of the rest.
+    py = 219
+    draw.rectangle((3, py, 26, 237), outline=SYS_BLACK, fill=SYS_WHITE)
+    draw.rectangle((6, py + 3, 23, 234), outline=SYS_BLACK, fill=SYS_WHITE)
+    for k, pattern in enumerate(SYS_PATTERNS):
+        col, row = k % 9, k // 9
+        box = (30 + col * 23, py + row * 10, 50 + col * 23, py + 8 + row * 10)
+        draw.rectangle(box, outline=SYS_BLACK, fill=SYS_WHITE)
+        draw.point([(x, y) for x in range(box[0] + 1, box[2]) for y in range(box[1] + 1, box[3]) if pattern(x % 8, y % 8)],
+                   fill=SYS_BLACK)
+
+
+def sys_menu_extras(draw, deleted, word):
+    """The menu bar's right end: the hourglass with Claude Code's thinking word, and a full trash after a deletion."""
+    from token_tv.display import pixel_text
+    right = 236
+    if deleted:  # a small full trash: the lid lifted off a bulging can
+        draw.line((right - 11, 3, right - 2, 1), fill=SYS_BLACK, width=2)
+        draw.ellipse((right - 11, 4, right - 1, 12), outline=SYS_BLACK, fill=SYS_WHITE)
+        for rib in (right - 8, right - 6, right - 4):
+            draw.line((rib, 6, rib, 10), fill=SYS_BLACK)
+        right -= 16
+    if word:
+        text = str(word).upper()[:14]
+        glass = sys_art('hourglass', SYS_HOURGLASS)
+        glass_x = right - len(text) * 6 - 2 - sys_art_size(glass)[0]
+        left = glass_x - 2
+        for start, name in SYS_MENUS:  # a menu the word would cut through steps aside whole
+            if start + len(sys_menu_title(name)[0]) >= left - 6:
+                left = min(left, start - 2)
+        draw.rectangle((left, 0, right + 1, 13), fill=SYS_WHITE)
+        pixel_text(draw, (right, 4), text, color=SYS_BLACK, align='right')
+        sys_put(draw, glass_x, 1, glass, opaque=False)
+
+
+def sys_full_trash(draw):
+    """The desk's trash after a deletion: the basket with crumpled paper rising out of it."""
+    draw.rectangle((196, 158, 230, 203), fill=SYS_WHITE)
+    sys_fill(draw, (196, 158, 230, 203), 1)  # the empty trash's spot back to the desk's grey
+    sys_desk_icon(draw, sys_art('trash-full', SYS_TRASH_FULL), 202)
+
+
+# Upright CRT with a recessed screen, speaker grille, disk slot and inset foot.
+SYS_CRT_TOP = (
+    '..####################..',
+    '.#....................#.',
+    '#......................#',
+    '#...################...#',
+    '#..##################..#',
+    '#.###..............##..#',
+    '#.##................#..#',
+)
+SYS_CRT_BASE = (
+    '#.##................#..#',
+    '#..##..............#...#',
+    '#...###############....#',
+    '#......................#',
+    '#......................#',
+    '#..#.#.#....#########..#',
+    '#..#.#.#...............#',
+    '#..#.#.#............#..#',
+    '#......................#',
+    '#......................#',
+    '.######################.',
+    '..#..................#..',
+    '..####################..',
+)
+SYS_HAPPY = SYS_CRT_TOP + (
+    '#.##................#..#',
+    '#.##................#..#',
+    '#.##...##......##...#..#',
+    '#.##...##......##...#..#',
+    '#.##...##......##...#..#',
+    '#.##................#..#',
+    '#.##................#..#',
+    '#.##...#........#...#..#',
+    '#.##....#......#....#..#',
+    '#.##.....######.....#..#',
+    '#.##................#..#',
+    '#.##................#..#',
+) + SYS_CRT_BASE
+SYS_SAD = SYS_CRT_TOP + (
+    '#.##................#..#',
+    '#.##..#..#....#..#..#..#',
+    '#.##...##......##...#..#',
+    '#.##...##......##...#..#',
+    '#.##..#..#....#..#..#..#',
+    '#.##................#..#',
+    '#.##................#..#',
+    '#.##.....######.....#..#',
+    '#.##....#......#....#..#',
+    '#.##...#........#...#..#',
+    '#.##................#..#',
+    '#.##................#..#',
+) + SYS_CRT_BASE
+
+
+def sys_big(rows, scale):
+    """An icon `scale` times its size, pixel for pixel."""
+    return tuple(''.join(c * scale for c in line) for line in rows for _ in range(scale))
+
+
+def sys_done_alert(draw, back):
+    """A turn is done: a small alert with the happy computer, 'DONE.' and an OK."""
+    from token_tv.display import SHORT_NAME, pixel_text
+    name = SHORT_NAME.get(back['provider'], back['provider'].upper())
+    sys_dialog(draw, (26, 72, 213, 168))
+    art = sys_art('happy-computer', SYS_HAPPY)
+    w, h = sys_art_size(art)
+    sys_put(draw, 50 - w // 2, 86 + (32 - h) // 2, art)
+    pixel_text(draw, (76, 88), 'DONE.', scale=2, color=SYS_BLACK)
+    pixel_text(draw, (76, 108), name + ' FINISHED', color=SYS_BLACK)
+    pixel_text(draw, (76, 118), 'ITS TURN.', color=SYS_BLACK)
+    sys_button(draw, (140, 140, 200, 156), 'OK', default=True)
+
+
+def sys_sad_screen(draw):
+    """A rude prompt: the screen goes black and the sad computer comes up with its codes, as long as Claude sulks."""
+    from token_tv.display import pixel_text
+    draw.rectangle((0, 0, SIZE - 1, SIZE - 1), fill=SYS_BLACK)
+    art = sys_art('sad-computer-large', sys_big(SYS_SAD, 2))
+    sys_put(draw, 120 - sys_art_size(art)[0] // 2, 52, art)
+    pixel_text(draw, (120, 132), '0000000F', scale=2, color=SYS_WHITE, align='center')
+    pixel_text(draw, (120, 150), '0000000D', scale=2, color=SYS_WHITE, align='center')
+    pixel_text(draw, (120, 178), 'CLAUDE IS SULKING', color=SYS_WHITE, align='center')
+
+
+def sys_forgiven_screen(draw):
+    """A calm prompt after a rude one: the grey start-up screen with the happy computer, all forgiven."""
+    from token_tv.display import pixel_text
+    draw.rectangle((0, 0, SIZE - 1, SIZE - 1), fill=SYS_WHITE)
+    sys_fill(draw, (0, 0, SIZE - 1, SIZE - 1), 1)
+    art = sys_art('happy-computer-large', sys_big(SYS_HAPPY, 2))
+    sys_put(draw, 120 - sys_art_size(art)[0] // 2, 52, art)
+    text = 'ALL IS FORGIVEN.'
+    width = len(text) * 6 - 1
+    draw.rectangle((120 - width // 2 - 6, 140, 120 + width // 2 + 6, 156), fill=SYS_WHITE, outline=SYS_BLACK)
+    pixel_text(draw, (120, 145), text, color=SYS_BLACK, align='center')
+
+
+def sys_moments(image, draw, snapshot, rows):
+    """The agents' moments on top of the desk: a failed tool's bomb, a wait's caution alert, the sad computer while
+    Claude sulks and the happy one when it is forgiven, a done turn's alert, the paint program's hello for a limit
+    just back, and in the menu bar the hourglass with the thinking word and a full trash."""
+    moment, word = sys_claude_moment(rows)
+    kind = (moment or {}).get('kind')
+    if kind == 'rude':  # the whole screen, as long as the sulk lasts
+        sys_sad_screen(draw)
+        return
+    if kind == 'calm':
+        sys_forgiven_screen(draw)
+        return
+    deleted = kind == 'deleted' or bool((moment or {}).get('ghost'))
+    if deleted and len(rows) == 1:
+        sys_full_trash(draw)
+    sys_menu_extras(draw, deleted, word)
+    done = next((row for row in rows if (row.get('moment') or {}).get('kind') == 'done'), None)
+    if kind == 'failed':
+        sys_alert_bomb(draw)
+    elif kind == 'needs':
+        sys_alert_needs(draw, moment.get('level'))
+    elif done is not None:
+        sys_done_alert(draw, done)
+    elif sys_fresh_window(snapshot, rows):
+        sys_paint_hello(image, draw, sys_fresh_window(snapshot, rows))
+
+
+# The start-up box's picture: a big smiling TV, an original drawing.
+SYS_BOOT_TV = ('...................#.........................###................', '..................###.......................###.................',
+               '...................###.....................###..................', '....................###....................##...................',
+               '.....................##...................###...................', '.....................###.................###....................',
+               '......................###...............###.....................', '.......................###.............###......................',
+               '........................###...........###.......................', '.........................###.........###........................',
+               '..........................###........##.........................', '...........................##..###..###.........................',
+               '...........................###########..........................', '............................#########...........................',
+               '............................#########...........................', '............................#########...........................',
+               '....########################################################....', '...##########################################################...',
+               '..##...........................###..........................##..', '.##..........................................................##.',
+               '##............................................................##', '##.......####################################.................##',
+               '##......######################################................##', '##.....###..................................###...............##',
+               '##....###....................................###.......###....##', '##....##......................................##......#...#...##',
+               '##....##......................................##.....#.....#..##', '##....##......................................##.....#.....#..##',
+               '##....##......................................##.....#.....#..##', '##....##.........####............####.........##......#...#...##',
+               '##....##.........####............####.........##.......###....##', '##....##.........####............####.........##..............##',
+               '##....##.........####............####.........##..............##', '##....##.........####............####.........##..............##',
+               '##....##......................................##.......###....##', '##....##......................................##......#...#...##',
+               '##....##......................................##.....#.....#..##', '##....##......................................##.....#.....#..##',
+               '##....##......................................##.....#.....#..##', '##....##.........##................#..........##......#...#...##',
+               '##....##.........##................##.........##.......###....##', '##....##..........###............###..........##..............##',
+               '##....##...........####........####...........##..............##', '##....##.............############.............##..............##',
+               '##....##...............########...............##....#########.##', '##....##......................................##..............##',
+               '##....##......................................##..............##', '##....###....................................###....#########.##',
+               '##.....###..................................###...............##', '##......######################################................##',
+               '##.......####################################.................##', '##............................................................##',
+               '.##..........................................................##.', '..##........................................................##..',
+               '...##########################################################...', '....########################################################....')
+# --- System 2's start-up: played once when TokenTV starts on this face --------------------------------------------
+
+def sys_hexmap(draw, x, y, rows, width, ink=SYS_BLACK):
+    """A bitmap kept as hex rows (its first `width` bits the pixels, left to right)."""
+    for r, row in enumerate(rows):
+        bits = bin(int(row, 16))[2:].zfill(len(row) * 4)[:width]
+        draw.point([(x + c, y + r) for c, bit in enumerate(bits) if bit == '1'], fill=ink)
+
+
+def sys_boot_happy():
+    """The first picture: the grey screen and the happy computer."""
+    image = Image.new('RGB', (SIZE, SIZE), SYS_WHITE)
+    draw = ImageDraw.Draw(image)
+    sys_fill(draw, (0, 0, SIZE - 1, SIZE - 1), 1)
+    art = sys_art('happy-computer-large', sys_big(SYS_HAPPY, 2))
+    w, h = sys_art_size(art)
+    sys_put(draw, 120 - w // 2, 120 - h // 2, art)
+    return image
+
+
+def sys_boot_box(progress):
+    """The start-up box: the TV and TokenTV's name in their frame, 'Starting up...', and the bar `progress` (0 to 1) of the way."""
+    image = Image.new('RGB', (SIZE, SIZE), SYS_WHITE)
+    draw = ImageDraw.Draw(image)
+    sys_fill(draw, (0, 0, SIZE - 1, SIZE - 1), 1)
+    draw.rectangle((16, 20, 223, 222), fill=SYS_WHITE, outline=SYS_BLACK)
+    draw.rectangle((40, 30, 199, 172), outline=SYS_BLACK)
+    from token_tv.display import pixel_text
+    branding = sys_asset('startup-branding')
+    if branding:  # a supplied picture for the box's frame, in place of the built-in TV and name
+        sys_put(draw, 120 - sys_art_size(branding)[0] // 2, 40, branding, opaque=False)
+    else:
+        sys_bitmap(draw, 120 - len(SYS_BOOT_TV[0]) // 2, 42, SYS_BOOT_TV)
+        pixel_text(draw, (120, 112), 'TOKENTV', scale=3, color=SYS_BLACK, align='center')
+        pixel_text(draw, (120, 142), 'SYSTEM 2', color=SYS_BLACK, align='center')
+    caption = sys_asset('startup-caption')
+    if caption:
+        sys_put(draw, 120 - sys_art_size(caption)[0] // 2, 182, caption, opaque=False)
+    else:
+        pixel_text(draw, (120, 184), 'STARTING UP...', color=SYS_BLACK, align='center')
+    draw.rectangle((40, 202, 199, 213), outline=SYS_BLACK, fill=SYS_WHITE)
+    end = 41 + round(157 * max(0.0, min(1.0, progress)))
+    if end > 41:
+        draw.rectangle((41, 203, end - 1, 212), fill=SYS_BLACK)
+    return image
+
+
+SYS_BOOT_STEPS = (0.0, .1, .22, .35, .5, .62, .78, .9, 1.0)  # the bar's stops, as it fills in uneven jumps
+
+
+def render_system2_boot(snapshot):
+    """TokenTV starting on System 2: the happy computer, the start-up box filling its bar, then the desk. A GIF that
+    plays once (no loop) and rests on the desk; bytes, like the other animated faces."""
+    from token_tv.gif import encode, indexed
+    frames = [sys_boot_happy()] + [sys_boot_box(p) for p in SYS_BOOT_STEPS] + [render_system2(snapshot)]
+    durations = [1500] + [400] * (len(SYS_BOOT_STEPS) - 1) + [700] + [10000]
+    data = encode(indexed(frames, 'system2'), durations)
+    return data.replace(b'\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00', b'', 1)  # once, not on a loop
+
+
+# --- System 2's moments in motion: each a short loop (about Arcade's 4 s, so the next picture is never held long) --
+
+SYS_TICK = 150  # ms: no picture shorter than the clock's ~142 ms tick
+
+
+def sys_plain(snapshot):
+    """`snapshot` with every moment and thinking word taken off its rows: the desk as it is between moments."""
+    accounts = {key: {k: v for k, v in row.items() if k not in ('moment', 'word')}
+                for key, row in snapshot.get('accounts', {}).items()}
+    return dict(snapshot, accounts=accounts)
+
+
+def sys_press(image, box, text):
+    """`image` with a push button held down: black, its letters white."""
+    from token_tv.display import pixel_text
+    image = image.copy()
+    draw = ImageDraw.Draw(image)
+    x0, y0, x1, y1 = box
+    draw.rounded_rectangle(box, radius=5, outline=SYS_BLACK, fill=SYS_BLACK)
+    pixel_text(draw, ((x0 + x1) // 2, (y0 + y1) // 2 - 3), text, color=SYS_WHITE, align='center')
+    return image
+
+
+def sys_blank(colour):
+    """A screen all one colour."""
+    return Image.new('RGB', (SIZE, SIZE), colour)
+
+
+def sys_ticking(final, word, deleted):
+    """The hourglass's sand running down, in the menu bar beside the thinking word."""
+    right = 236 - (16 if deleted else 0)
+    custom = sys_asset('hourglass')
+    if custom:
+        width, height = sys_art_size(custom)
+        steps = [sys_asset(f'hourglass-{i}') for i in range(8)]
+        if any(not step or sys_art_size(step) != (width, height) for step in steps):
+            return [final, final], [2000, 2000]
+    else:
+        width, height = len(SYS_HOURGLASS[0]), len(SYS_HOURGLASS)
+        steps = [(rows, None) for rows in SYS_HOURGLASS_STEPS]
+    x, y = right - len(str(word).upper()[:14]) * 6 - 2 - width, 1
+    frames = []
+    for step in steps:
+        image = final.copy()
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((x, y, x + width - 1, y + height - 1), fill=SYS_WHITE)
+        sys_put(draw, x, y, step, opaque=False)
+        frames.append(image)
+    return frames, [500] * len(frames)
+
+
+def sys_dragging(desk, final, two_windows=True):
+    """Drag a document from the folder through the gap between readings and into the trash."""
+    page = sys_asset('document')
+    source = desk.copy()
+    cx, cy = (83, 135) if two_windows else (146, 163)
+    folder = sys_asset('folder')
+    if folder:
+        sys_desk_icon(ImageDraw.Draw(source), folder, cy + sys_art_size(folder)[1] // 2, cx=cx)
+    else:
+        # Keep a visible drag source in the standalone patch without optional PNGs.
+        draw = ImageDraw.Draw(source)
+        draw.rectangle((cx - 13, cy - 10, cx - 3, cy - 6), fill=SYS_WHITE, outline=SYS_BLACK)
+        draw.rectangle((cx - 13, cy - 7, cx + 13, cy + 10), fill=SYS_WHITE, outline=SYS_BLACK)
+        draw.line((cx - 12, cy - 4, cx + 12, cy - 4), fill=SYS_BLACK)
+    width, height = sys_art_size(page) if page else (16, 22)
+    start, end = (cx - width // 2, cy - height // 2), (213 - width // 2, 185 - height // 2)
+    frames = [source]
+    for k in range(1, 7):
+        image = source.copy()
+        draw = ImageDraw.Draw(image)
+        x = round(start[0] + (end[0] - start[0]) * k / 6)
+        y = round(start[1] + (end[1] - start[1]) * max(0, k - 4) / 2)
+        if page:
+            sys_put(draw, x, y, page)
+            frames.append(image)
+            continue
+        for px in range(x, x + 16, 2):
+            draw.point([(px, y), (px + 1, y + 21)], fill=SYS_BLACK)
+        for py in range(y, y + 22, 2):
+            draw.point([(x, py), (x + 15, py + 1)], fill=SYS_BLACK)
+        frames.append(image)
+    return frames + [final], [600] + [SYS_TICK] * 6 + [2400]
+
+
+def sys_writing(final):
+    """The paint program's brush writing hello across the canvas, then who is back appearing under it."""
+    w, h = sys_art_size(sys_art('hello', SYS_HELLO_ROWS))
+    left, bottom = 133 - w // 2, 62 + h + 4  # where sys_paint_hello puts it: the canvas's middle, 30 below its top
+    blank = final.copy()
+    ImageDraw.Draw(blank).rectangle((31, 33, 235, 214), fill=SYS_WHITE)
+    frames = [blank]
+    for k in range(1, 11):
+        image = blank.copy()
+        edge = left + round((w + 1) * k / 10)
+        image.paste(final.crop((31, 33, edge, bottom)), (31, 33))
+        if k < 10:
+            ImageDraw.Draw(image).rectangle((edge, 96, edge + 2, 98), fill=SYS_BLACK)
+        frames.append(image)
+    return frames + [final], [500] + [SYS_TICK] * 10 + [2000]
+
+
+def render_system2_motion(snapshot):
+    """(frames, durations) for the moment the face shows now, moving; None when there is none (the still desk)."""
+    rows = overview_rows(snapshot)
+    moment, word = sys_claude_moment(rows)
+    kind = (moment or {}).get('kind')
+    final = render_system2(snapshot)
+    if kind == 'rude':
+        sad_only, codes = final.copy(), final.copy()
+        ImageDraw.Draw(sad_only).rectangle((0, 126, SIZE - 1, SIZE - 1), fill=SYS_BLACK)
+        ImageDraw.Draw(codes).rectangle((0, 170, SIZE - 1, SIZE - 1), fill=SYS_BLACK)
+        return [sys_blank(SYS_BLACK), sad_only, codes, final], [300, 700, 600, 2400]
+    if kind == 'calm':
+        plain = sys_plain(snapshot)
+        sad = render_system2(dict(plain, accounts={key: dict(row, moment={'kind': 'rude'}) if row.get('provider') == 'claude'
+                                                   else row for key, row in plain['accounts'].items()}))
+        grey = sys_blank(SYS_WHITE)
+        sys_fill(ImageDraw.Draw(grey), (0, 0, SIZE - 1, SIZE - 1), 1)
+        happy = grey.copy()
+        happy.paste(final.crop((0, 40, SIZE, 136)), (0, 40))
+        return [sad, grey, happy, final], [800, 300, 700, 2400]
+    desk = render_system2(sys_plain(snapshot))
+    if kind == 'failed':
+        return [desk, final, sys_press(final, (140, 138, 204, 154), 'RESTART'), sys_blank(SYS_BLACK)], [600, 2200, 300, 600]
+    if kind == 'needs':  # the alert stays up while Claude waits: its OK blinks
+        ok = sys_press(final, (144, 138, 204, 156), 'OK')
+        return [final, ok, final, ok], [2400, 300, 300, 300]
+    if any((row.get('moment') or {}).get('kind') == 'done' for row in rows):  # the alert, OK pressed, the desk
+        return [desk, final, sys_press(final, (140, 140, 200, 156), 'OK'), desk], [600, 2400, 300, 600]
+    if sys_fresh_window(snapshot, rows):
+        return sys_writing(final)
+    deleted = kind == 'deleted' or bool((moment or {}).get('ghost'))
+    if deleted and len(rows) == 1:
+        return sys_dragging(desk, final, len(shown_windows(rows[0], 1)) == 2)
+    if word:
+        return sys_ticking(final, word, deleted)
+    return None
+
+
+def render_system2_moving(snapshot):
+    """System 2 for the clock: a short looping GIF while a moment plays (bytes), else None for the still desk."""
+    motion = render_system2_motion(snapshot)
+    if motion is None:
+        return None
+    from token_tv.gif import encode, indexed
+    frames, durations = motion
+    return encode(indexed(frames, 'system2'), durations)
+
+
+# --- System 2's pictures as replaceable files ----------------------------------------------------------------------
+# Each picture has a name. If token_tv/assets/system2/ (or the folder in TOKENTV_SYSTEM2_ASSETS, looked at first)
+# holds bitmaps/<name>.png, a 1-bit picture (black is ink), that picture is drawn, over masks/<name>.png if there is
+# one (white is opaque: drawn white under the ink). Otherwise the face draws its own built-in picture. Pictures are
+# placed by their own size, never resampled except by whole-number nearest-neighbour scaling.
+SYS_ASSET_DIR = Path(__file__).parent / 'assets' / 'system2'
+
+
+# Preview requests and device uploads can render different versions concurrently.
+_SYS_ROOT = ContextVar('system2_artwork')
+
+
+@contextmanager
+def system2_artwork(root):
+    token = _SYS_ROOT.set(root)
+    try:
+        yield
+    finally:
+        _SYS_ROOT.reset(token)
+
+
+def sys_asset(name):
+    """Look up the override first. Only pair a bitmap with a mask from the same directory."""
+    override = _SYS_ROOT.get(os.environ.get('TOKENTV_SYSTEM2_ASSETS'))
+    if override:
+        art = sys_load_art(Path(override), name)
+        if art:
+            return art
+    return sys_load_art(SYS_ASSET_DIR, name)
+
+
+@functools.lru_cache(maxsize=64)
+def sys_load_art(base, name):
+    def read(folder, ink):
+        try:
+            with Image.open(base / folder / f'{name}.png') as image:
+                if image.width > SIZE or image.height > SIZE:
+                    return None
+                pixels = image.convert('1')
+        except (OSError, Image.DecompressionBombError):
+            return None
+        return tuple(''.join('#' if pixels.getpixel((x, y)) == ink else '.' for x in range(pixels.width))
+                     for y in range(pixels.height))
+
+    rows = read('bitmaps', 0)
+    if not rows:
+        return None
+    mask = read('masks', 255)
+    if mask and (len(mask) != len(rows) or len(mask[0]) != len(rows[0])):
+        mask = None
+    return rows, mask
+
+
+def sys_art(name, default):
+    """The picture `name`: (ink, mask) from its file if one is supplied, else (`default` rows, None)."""
+    return sys_asset(name) or (default, None)
+
+
+def sys_art_size(art):
+    return len(art[0][0]), len(art[0])
+
+
+def sys_put(draw, x, y, art, opaque=True):
+    """Draw a picture at (x, y): its mask (or, without one, everything its outline closes in) white, its ink black."""
+    ink, mask = art
+    if mask:
+        draw.point([(x + c, y + r) for r, line in enumerate(mask) for c, bit in enumerate(line) if bit == '#'],
+                   fill=SYS_WHITE)
+        sys_bitmap(draw, x, y, ink)
+    elif opaque:
+        sys_icon(draw, x, y, ink)
+    else:
+        sys_bitmap(draw, x, y, ink)
+
+
+def sys_desk_icon(draw, art, bottom, cx=213):
+    """A desk icon centred on the desk's column, standing on `bottom`."""
+    w, h = sys_art_size(art)
+    sys_put(draw, cx - w // 2, bottom - h, art)
+
+
 def render_survival(snapshot):
     """The Survival face (token_tv/survival.py: hearts, hunger and today's use, a row per account), imported as it is
     first drawn, since it draws Arcade's pets."""
@@ -774,4 +1876,4 @@ def render_survival(snapshot):
 
 
 RENDERERS = {'digital': render_digital, 'neon': render_neon, 'retro': render_retro, 'hud': render_hud, 'gameboy': render_gameboy,
-             'retro-dual': render_retro_dual, 'survival': render_survival}
+             'retro-dual': render_retro_dual, 'survival': render_survival, 'system2': render_system2}

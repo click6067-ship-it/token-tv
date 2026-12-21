@@ -244,7 +244,7 @@ def doctor(args):
 
 def demo(args):
     from PIL import Image
-    from token_tv.display import STYLES, render_page
+    from token_tv.display import STYLES, classic_assets, render_page
     from token_tv.sample import snapshot
     out = Path(args.out).expanduser()
     try:
@@ -253,8 +253,12 @@ def demo(args):
         print(f'Could not create {out}: {error.strerror or error}', file=sys.stderr)
         return 1
     data = snapshot(time.time())
+    # Only the private launcher's external demo folder may receive recovered artwork.
+    pack = classic_assets()
+    private = pack and out.resolve() == pack.resolve() / 'demo'
     for style in STYLES:
-        image = render_page(data, style=style)
+        face = 'system2-classic' if private and style == 'system2' else style
+        image = render_page(data, style=face)
         kind = 'gif' if image[:4] == b'GIF8' else 'jpg' if image[:3] == b'\xff\xd8\xff' else 'png'
         name = out / f'demo-{style}.{kind}'
         name.write_bytes(image)
@@ -748,7 +752,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ['notify']:  # before anything that could print what Codex sent, or take time to load
         return notify(argv[1:])
-    from token_tv.display import STYLES
+    from token_tv.display import live_styles
     from token_tv import __version__
     parser = argparse.ArgumentParser(prog='token-tv', description=__doc__,
                                      formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(prog, max_help_position=30))
@@ -767,7 +771,7 @@ def main(argv=None):
     s.add_argument('--yes', action='store_true', help='do not ask; use only the flags given')
     st = commands.add_parser('start', parents=[config], help='find your signed-in CLIs and the clock, and run')
     st.add_argument('--device-url', help='clock address, e.g. 192.168.0.50 (default: found on this Wi-Fi)')
-    st.add_argument('--face', choices=STYLES, help='clock face (default: arcade)')
+    st.add_argument('--face', choices=live_styles(), help='clock face (default: arcade)')
     st.add_argument('--only', metavar='SERVICES', help='only these, comma-separated: claude,codex,grok')
     st.add_argument('--yes', action='store_true', help='accept every signed-in account without asking')
     st.add_argument('--no-browser', action='store_true', help='do not open the dashboard in a browser')

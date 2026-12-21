@@ -130,9 +130,9 @@ def sort_themes(themes, mode):
     return counted + [t for t in new if t['likes'] is None]
 
 
-def payload():
+def payload(installed=STYLES):
     """theme_list() for the dashboard; a broken catalog still lists every installed face as Local."""
     try:
-        return theme_list()
+        return theme_list(installed=installed)
     except (OSError, ValueError, KeyError, TypeError):
-        return dict(theme_list(catalog={'schema_version': 1, 'themes': []}), catalog_error=True)
+        return dict(theme_list(installed=installed, catalog={'schema_version': 1, 'themes': []}), catalog_error=True)

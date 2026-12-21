@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 from token_tv.device import FILES, BackupMismatch, open_display
 from token_tv.catalog import payload as theme_payload
-from token_tv.display import STYLES, overview_rows, render_page, watch_payload
+from token_tv.display import MOMENT_STYLES, STYLES, SYSTEM2_STYLES, live_styles, overview_rows, render_page, watch_payload
 from token_tv.arcade import LOOP_SECONDS, gif_delays, gif_seconds, word_readable
 from token_tv.events import EGG_SECONDS
 from token_tv.lockbox import Lockbox
@@ -340,10 +340,10 @@ class DisplayPreferences:
     def snapshot(self):
         with self.lock:
             return {'style': self.style, 'applied_style': self.applied_style,
-                    'status': self.status, 'styles': list(STYLES), 'problem': self.trouble}
+                    'status': self.status, 'styles': list(live_styles()), 'problem': self.trouble}
 
     def set_style(self, style):
-        if style not in STYLES:
+        if style not in live_styles():
             raise ValueError('Unknown display style')
         with self.lock:
             updated = dict(load_config(self.path), display_style=style)
@@ -611,17 +611,17 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 body = json.dumps(snapshot["accounts"][path[10:]], ensure_ascii=False, separators=(",", ":")).encode()
             elif path in ("/frame/0.jpg", "/frame/1.jpg"):
                 style = parse_qs(url.query).get('style', [display['style']])[0]
-                if style not in STYLES:
+                if style not in display['styles']:
                     self.send_error(400, 'Unknown display style')
                     return
-                if agents is not None and style == 'arcade':  # the agents' moment, as the clock will show it
+                if agents is not None and style in MOMENT_STYLES:  # the agents' moment, as the clock will show it
                     snapshot = moments.overlay(snapshot, *agents.wanted()[::2])
                 if pace and pace.get('at') is not None:  # the pace ticks where the clock's picture has them
                     snapshot['pace_at'] = pace['at']
                 body = render_page(snapshot, int(path[7]), style)
                 content_type = "image/gif" if body[:4] == b"GIF8" else "image/jpeg"
             elif path == '/themes':
-                body = json.dumps(theme_payload()).encode()
+                body = json.dumps(theme_payload(installed=display['styles'])).encode()
             elif path == '/display':
                 body = json.dumps(display).encode()
             elif path == "/watch.json":
@@ -684,7 +684,7 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 if not 0 < length <= 1024 or self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                     raise ValueError('Invalid JSON request')
                 data = json.loads(self.rfile.read(length))
-                if not isinstance(data, dict) or set(data) != {'style'} or data['style'] not in STYLES:
+                if not isinstance(data, dict) or set(data) != {'style'} or data['style'] not in live_styles():
                     raise ValueError('Unknown display style')
             except (ValueError, UnicodeError):
                 self.send_error(400, 'Choose a supported display style')
@@ -832,6 +832,23 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
     return Handler
 
 
+def play_startup_sound():
+    """Optional Mac host cue. GIFs sent to the clock carry no audio."""
+    path = os.environ.get('TOKENTV_SYSTEM2_STARTUP_WAV')
+    if sys.platform != 'darwin' or not path or not Path(path).is_file():
+        return
+
+    def play():
+        import subprocess
+        try:
+            subprocess.run(['/usr/bin/afplay', str(Path(path).absolute())], timeout=3,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    threading.Thread(target=play, daemon=True).start()
+
+
 def main(argv=None, ready=None):
     """Run TokenTV: the dashboard, the clock and the agents' moments. `ready(server)` is told once it listens
     (tests and graders stop it with server.shutdown())."""
@@ -908,6 +925,7 @@ def main(argv=None, ready=None):
     stopping = threading.Event()
     original = None
     last_upload = None
+    boot_cued = False
 
     locks = Lockbox(state_dir / "history.json")  # the hidden one-offs, and what they remember
     replays = []  # collection-book replays waiting for the clock
@@ -1052,10 +1070,11 @@ def main(argv=None, ready=None):
         displayed['what'] = what
         agents.shown(what, shown['at'], wall, readable)
 
-    def said(drawn, what):
+    def said(drawn, what, style='arcade'):
         """Whether the picture of `drawn` (the snapshot with `what` on it) says the thinking word in `what` in a
         readout: not behind SLOW, BOO! or SULKING. A word's minute on the clock starts only once it does."""
-        return bool(what and what[0] == 'state' and what[3]) and word_readable(drawn)
+        # System 2 always shows the word in its menu bar; Arcade only on a Claude row in its readout.
+        return bool(what and what[0] == 'state' and what[3]) and (style != 'arcade' or word_readable(drawn))
 
     def picture(snapshot, style, egg=None):
         """(image, its file name, digest, when its pace ticks stand) for `snapshot` on `style`. Time passing alone
@@ -1079,7 +1098,7 @@ def main(argv=None, ready=None):
         picture went on goes instead of the one-off (None: nothing sent). `came`: when the change it draws came in
         (moments.CLOCK; now if not given), so the time a reading's one-offs take to pick puts it no later; a moment
         the clock does not show yet goes no later than as the loop playing when it became due ends."""
-        nonlocal original, device
+        nonlocal original, device, boot_cued
         delivered = False
         if refresh:
             store.refresh()
@@ -1105,11 +1124,13 @@ def main(argv=None, ready=None):
                         egg = None if style == 'arcade' and moments.urgent(agents.wanted()[0]) else quiet_loop
                     elif entry and style == 'arcade' and moments.urgent(agents.wanted()[0]):  # it came meanwhile: first
                         return None
-                    follows = style == 'arcade' and egg is None  # a one-off takes the whole loop: no moment in it
+                    follows = style in MOMENT_STYLES and egg is None  # a one-off takes the whole loop: no moment in it
                     what, since, mark = agents.wanted() if follows else (None, None, None)
                     drawn = moments.overlay(snapshot, what, mark)
+                    if style in SYSTEM2_STYLES and last_upload is None and what is None:  # this run's first picture:
+                        drawn = dict(drawn, boot=True)  # System 2 starts up on the clock, then rests on the desk
                     image, name, digest, paced = picture(drawn, style, egg)
-                    readable = said(drawn, what)
+                    readable = said(drawn, what, style)
                     if (name, digest) == last_upload:  # identical frames are not rewritten to flash
                         displayed['what'] = what
                         agents.shown(what, shown['at'], readable=readable)
@@ -1127,6 +1148,9 @@ def main(argv=None, ready=None):
                             return delivered
                         continue  # a moment or a reading changed while the loop played out: draw it in
                     show(image, name, digest, what, receipts, where, paced, readable)
+                    if style in SYSTEM2_STYLES and drawn.get('boot') and not boot_cued:
+                        boot_cued = True
+                        play_startup_sound()
                     break
                 if what is None:  # receipts say nothing of the agents' moments
                     write_json(state_dir / "display-receipt.json", {"at": int(time.time()), "style": style, "uploads": receipts})
@@ -1211,7 +1235,7 @@ def main(argv=None, ready=None):
                 return
             state = preferences.snapshot()
             again = what is not None and what[0] == 'break' and failed['again'] is not None  # its send failed once
-            if not device or state['style'] != 'arcade' or (state['status'] == 'error' and not again):
+            if not device or state['style'] not in MOMENT_STYLES or (state['status'] == 'error' and not again):
                 agents.drop_bow()  # no picture of ours to follow: the next one carries the moment
                 return
             if again:  # the break once more as the loop after the failed send ends: the clock gets that loop
@@ -1224,8 +1248,8 @@ def main(argv=None, ready=None):
                 cycle(False)  # shows is not known (a send failed): one in full, drawn from what TokenTV has, with the
                 continue  # moment, at once or as the loop it holds ends
             drawn = moments.overlay(base(), what, mark)
-            image, name, digest, paced = picture(drawn, 'arcade')
-            readable = said(drawn, what)
+            image, name, digest, paced = picture(drawn, state['style'])
+            readable = said(drawn, what, state['style'])
             due = switch_at(shown, since, moments.CLOCK.now())  # the end of the loop that was playing when it became due
             if due is not None and not hold(due, seen, what):
                 if stopping.is_set():
@@ -1241,11 +1265,11 @@ def main(argv=None, ready=None):
                 agents.drop_bow()  # (a break stays due)
                 reason = problem_of(error)
                 preferences.problem(reason, device.base_url, str(error) if reason in ('clock_full', 'error') else '')
-                preferences.delivered('arcade', False)
+                preferences.delivered(state['style'], False)
                 if failed['again'] is not None:  # the break, not on the clock: once more as the next loop ends
                     continue
                 return
-            preferences.delivered('arcade', True)
+            preferences.delivered(state['style'], True)
 
     def quiet_wait(seconds):
         """Wait out a one-off's quiet loop; True when TokenTV stops or an agent's moment wants the clock first, the

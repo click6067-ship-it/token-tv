@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 
 from token_tv.usage import (FormatChanged, normalize_claude, normalize_codex, normalize_codexbar, normalize_grok, part,
                              reset_credits, timestamp, window)
-from token_tv.display import STYLES
+from token_tv.display import STYLES, classic_assets
 
 CODEXBAR_SOURCES = {"auto", "web", "cli", "oauth", "api"}
 STALE_SECONDS = 900  # a reading measured longer ago than this is OLD
@@ -132,7 +132,10 @@ def load_config(path):
     pace = data.get("device_frame_ms")  # an SD_PRO's shortest picture, its tick (live.DEVICE_FRAME_MS when unset)
     if pace is not None and (isinstance(pace, bool) or not isinstance(pace, (int, float)) or not 20 <= pace <= 2000):
         raise ValueError("device_frame_ms is the clock's shortest picture in milliseconds, from 20 to 2000")
-    if data.get('display_style', 'pixel') not in STYLES:
+    if data.get('display_style') == 'system2-classic':
+        if not classic_assets():
+            data['display_style'] = 'system2'
+    elif data.get('display_style', 'pixel') not in STYLES:
         raise ValueError('Unknown display style')
     seen = set()
     allowed = {"key", "alias", "provider", "source_home", "email", "snapshot_file", "fallback_snapshot_file", "refresh_with_cli",

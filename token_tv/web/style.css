@@ -757,3 +757,52 @@ h1{margin:0;font:600 48px/1.04 var(--font-display);letter-spacing:-.03em;color:v
 .collection-card .locked-mark{font-size:28px;font-weight:800;letter-spacing:.1em}
 .collection-card a.control{display:flex;align-items:center;justify-content:center;text-decoration:none}
 
+
+#s2-about{color-scheme:light;background:white;color:black;width:min(640px,92vw);height:min(690px,86dvh);padding:0;margin:auto;border:2px solid;box-shadow:4px 4px black;overflow:hidden}
+#s2-about::backdrop{background:#0008}
+#s2-about form{height:38px;display:flex;align-items:center;justify-content:center;border-bottom:2px solid;background:repeating-linear-gradient(black 0 1px,white 1px 3px) center/100% 19px no-repeat}
+#s2-about form span{padding:0 6px;background:white;font:bold clamp(12px,3vw,16px)/1.4 "Courier New",monospace;letter-spacing:0;text-transform:none}
+#s2-about form button{position:absolute;left:4px;top:2px;display:grid;place-items:center;background:white;padding:0;margin:0;width:32px;height:32px;min-height:0;border:0;border-radius:0;box-shadow:none;cursor:pointer}
+#s2-about form button:before{content:"";width:13px;height:13px;border:2px solid black}
+#s2-about form button:hover:before,#s2-about form button:focus-visible:before{background:black}
+#s2-about iframe{display:block;width:100%;height:calc(100% - 40px);border:0}
+
+.lcd{position:relative}
+#s2-menu,#s2-item{position:absolute;left:0;z-index:2;border-radius:0;cursor:pointer}
+#s2-menu{top:0;width:12%;height:8%;background:transparent;border:0}
+#s2-menu:hover,#s2-menu:focus-visible{outline:2px solid black;outline-offset:-2px}
+#s2-item{top:7%;color:black;background:white;border:1px solid black;box-shadow:2px 2px black;font:bold 12px monospace;padding:8px}
+#s2-item:hover{color:white;background:black}
+#s2-menu[hidden],#s2-info[hidden],#s2-item[hidden]{display:none}
+
+/* Dashboard appearance • System2 */
+@media(min-width:701px){.themes:has([data-theme-choice=system2]){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:960px){.themes:has([data-theme-choice=system2]){grid-template-columns:repeat(auto-fit,minmax(138px,1fr))}}
+.swatch[data-swatch=system2]{background:#fff;border:1px solid #000;border-radius:0}
+.swatch[data-swatch=system2] i{border-radius:0;background:repeating-linear-gradient(#000 0 1px,#fff 1px 2px);border-inline:1px solid}
+:root[data-theme=system2]{
+ color-scheme:light;--bg:#fff;--panel:#fff;--panel-2:#eee;--ink:#000;--ink-2:#171717;--ink-3:#333;
+ --line:#000;--line-2:#000;--track:#fff;--focus:#000;--radius-card:0px;--radius-control:0px;
+ --font-body:Geneva,Arial,sans-serif;--font-display:'Jersey 10',monospace;
+ --claude:#000;--codex:#000;--grok:#000;--copilot:#000;--antigravity:#000;
+ --lvl-low:#555;--lvl-medium:#333;--lvl-high:#111;--lvl-critical:#000;
+ --lvl-low-2:#555;--lvl-medium-2:#333;--lvl-high-2:#111;--lvl-critical-2:#000;
+ --stripes:repeating-linear-gradient(#000 0 1px,#fff 1px 3px)
+}
+[data-theme=system2] .backdrop{background:repeating-conic-gradient(#aaa 0 25%,white 0 50%) 0 0/4px 4px}
+[data-theme=system2] .shell{background:white;border-inline:1px solid;margin-block:0}
+[data-theme=system2] .topbar{border-bottom:2px solid;margin-bottom:18px}
+[data-theme=system2] :is(.provider-card,.clock-panel,.control,.theme-button[aria-pressed=true]){box-shadow:2px 2px #000}
+[data-theme=system2] .theme-button{border-radius:0;background:white}
+[data-theme=system2] .theme-button[aria-pressed=true]{background:#000;color:white}
+[data-theme=system2] .provider-card{padding-top:0}
+[data-theme=system2] .card-head{padding-block:7px;border-bottom:1px solid;gap:8px}
+[data-theme=system2] .card-head::before{content:"";width:14px;height:14px;border:1px solid;flex:none}
+[data-theme=system2] .provider-name{display:flex;flex-direction:row;align-items:center;gap:8px;flex:1}
+[data-theme=system2] .provider-name::before,[data-theme=system2] .provider-name::after{content:"";flex:1;height:16px;background:var(--stripes)}
+[data-theme=system2] :is(.provider-icon,.company,.legend){display:none}
+[data-theme=system2] .provider-title{font:400 25px/1 var(--font-display);letter-spacing:.03em}
+[data-theme=system2] :is(h1,.percentage,.timer-value){font-weight:400;letter-spacing:0}
+[data-theme=system2] .meter-segment{border:1px solid black;border-radius:0}
+[data-theme=system2] .meter-fill{border-radius:0;background:#000}
+[data-theme=system2] .card-foot{border-top:3px double}
