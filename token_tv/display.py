@@ -30,6 +30,7 @@ FONT_NUMBERS = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono'
 SYSTEM2_STYLES = ('system2', 'system2-classic')
 MOMENT_STYLES = ('arcade', *SYSTEM2_STYLES)  # faces drawn with the agents' moments on (moments.overlay)
 STYLES = ('pixel', 'digital', 'neon', 'retro', 'hud', 'space', 'gameboy', 'arcade', 'retro-dual', 'survival', 'system2')
+SCENE_STYLES = ('arcade', *SYSTEM2_STYLES)
 # Gauge-only levels; labels/percentages always use TEXT, logos retain provider ink.
 GAUGE_LEVELS = ((50, '#76a99a'), (80, '#93c9b9'), (90, '#d1b275'), (101, '#d8877e'))
 STATUS = {'loading': 'WAIT', 'auth_required': 'LOGIN', 'identity_mismatch': 'CHECK',
@@ -440,6 +441,11 @@ def live_styles():
 
 
 def render_page(snapshot, page=0, style='pixel', egg=None):
+    if egg is not None and style != 'arcade' and style in SCENE_STYLES and page in (0, 1):
+        from token_tv.scene_player import play
+        from token_tv.scene_system2 import layout
+        return play(snapshot, egg, style, layout)
+
     if style == 'system2-classic':
         from token_tv.themes import system2_artwork
         root = classic_assets()
