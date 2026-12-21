@@ -5,6 +5,8 @@ ROOT = Path(__file__).resolve().parent
 WEB = ROOT / 'web'
 HTML = (WEB / 'index.html').read_text(encoding='utf-8')
 ASSETS = {
+    '/assets/cockpit.css': (WEB / 'cockpit.css', 'text/css; charset=utf-8'),
+    '/assets/cockpit.js': (WEB / 'cockpit.js', 'text/javascript; charset=utf-8'),
     '/assets/style.css': (WEB / 'style.css', 'text/css; charset=utf-8'),
     '/assets/app.js': (WEB / 'app.js', 'text/javascript; charset=utf-8'),
     '/assets/tokens.css': (WEB / 'tokens.css', 'text/css; charset=utf-8'),

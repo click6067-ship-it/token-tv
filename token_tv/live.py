@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 from token_tv.device import FILES, BackupMismatch, open_display
 from token_tv.catalog import payload as theme_payload
+from token_tv.display import SCENE_STYLES
 from token_tv.display import STYLES, overview_rows, render_page, watch_payload
 from token_tv.arcade import LOOP_SECONDS, gif_delays, gif_seconds, word_readable
 from token_tv.events import EGG_SECONDS
@@ -635,7 +636,8 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 if not box or box.key not in snapshot["accounts"]:
                     self.send_error(404)
                     return
-                body, content_type = render_page(snapshot, 0, 'arcade', egg=box), "image/gif"
+                face = display['style'] if display['style'] in SCENE_STYLES else 'arcade'
+                body, content_type = render_page(snapshot, 0, face, egg=box), "image/gif"
                 if parse_qs(url.query).get('save') == ['1']:  # the collection book's Save: a keepsake to download
                     self.reply(200, keepsake(body), content_type,
                                {'Content-Disposition': f'attachment; filename="tokentv-{slug(box.name)}.gif"'})
@@ -818,7 +820,7 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             refusal = ('No clock connected' if shown.get('status') == 'preview_only' else
                        'The clock is not answering' if shown.get('status') == 'error' else
                        'Waiting for the clock' if preferences is not None and shown.get('applied_style') is None else
-                       'Switch the clock to Arcade first' if preferences is not None and shown.get('style') != 'arcade' else
+                       'Choose a scene-enabled face' if preferences is not None and shown.get('style') not in SCENE_STYLES else
                        'Claude Code is waiting for you' if agents is not None and agents.busy() and agents.waits else
                        'A bow is on its way' if agents is not None and agents.busy() and agents.bow else
                        'A moment is on its way' if agents is not None and agents.busy() else '')
@@ -1085,6 +1087,8 @@ def main(argv=None, ready=None):
             store.refresh()
         snapshot = base()
         style = preferences.snapshot()['style']
+        if egg is not None and style not in SCENE_STYLES:
+            return False
         if not args.once and device:
             receipts = []
             where = {'phase': "backup"}
@@ -1332,21 +1336,21 @@ def main(argv=None, ready=None):
                 except Exception:
                     # Never serialize exception text, which may include auth material.
                     print("TokenTV poll failed; retained previous snapshot.", flush=True)
-            arcade_on = preferences.snapshot()['style'] == 'arcade'
-            if not arcade_on:
+            scene_on = preferences.snapshot()['style'] in SCENE_STYLES
+            if not scene_on:
                 pending.clear()  # another face now (even for a moment): what was waiting is not played later
             egg = None
             if new_reading and device:
                 # A one-off: a window that just reset or ran out, else a hidden box whose moment has
                 # come. It plays once on the clock, then the usual face comes back. Events are noted
-                # under any face, but played only on Arcade, never saved up for later.
+                # under any face, but played only on scene-enabled faces, never saved up for later.
                 snap = store.snapshot()
                 rows = [dict(row, key=key) for key, row in snap['accounts'].items()]
                 fresh = sorted((row['event_at'], row['key'], row['event']) for row in rows
                                if row.get('event') and row.get('event_at', 0) > seen_events.get(row['key'], started))
                 for at, key, kind in fresh:
                     seen_events[key] = at
-                    if not arcade_on:
+                    if not scene_on:
                         continue
                     if kind == 'full':  # how many periods in a row now, for the scenes that count them
                         try:
@@ -1359,7 +1363,7 @@ def main(argv=None, ready=None):
                 # An agent's moment comes first: no one-off starts while one is due or on the clock.
                 busy = moment_on()
                 try:
-                    egg = (pending.pop(0) if pending else locks.pick(snap)) if arcade_on and not busy else None
+                    egg = (pending.pop(0) if pending else locks.pick(snap)) if scene_on and not busy else None
                 except (OSError, ValueError):
                     egg = None
                     print("TokenTV hidden one-offs skipped.", flush=True)

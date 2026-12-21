@@ -290,6 +290,13 @@ class LockboxTests(unittest.TestCase):
             preferences.delivered('arcade', True)
             self.assertEqual(replay(), (200, None))
             self.assertEqual(replays, [check])
+            for face in ('cockpit',):
+                with self.subTest(face=face):
+                    preferences.style = face
+                    preferences.delivered(face, True)
+                    replays.clear()
+                    self.assertEqual(replay(), (200, None))
+                    self.assertEqual(replays, [check])
         finally:
             server.shutdown()
 

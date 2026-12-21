@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from token_tv.cockpit import render_cockpit
 from token_tv.display import (
     PROVIDER_INK, account_label, fit_text, mascot, overview_rows, quota_period, reading, row_shift, shown_windows,
     slots, time_left,
@@ -775,3 +776,4 @@ def render_survival(snapshot):
 
 RENDERERS = {'digital': render_digital, 'neon': render_neon, 'retro': render_retro, 'hud': render_hud, 'gameboy': render_gameboy,
              'retro-dual': render_retro_dual, 'survival': render_survival}
+RENDERERS['cockpit'] = render_cockpit

@@ -1,0 +1,53 @@
+/* Cockpit Telemetry · maxhayim. Shared palette with the GitHub flight deck. */
+.flight-instruments{display:none}
+.swatch[data-swatch=cockpit]{background:repeating-radial-gradient(circle at 70% 50%,transparent 0 7px,#20804a 7px 8px),conic-gradient(from 0deg at 70% 50%,#06301a,#2fc062 55deg,#03140b 56deg);border:1px solid #14522d}
+.swatch[data-swatch=cockpit] i{background:#5dff95;height:2px;width:40%;border-radius:0}
+.swatch[data-swatch=cockpit] i:nth-child(2){width:27%;background:#ffb347}
+.swatch[data-swatch=cockpit] i:last-child{width:18%}
+@media(min-width:960px){html:root .themes:has([data-theme-choice=cockpit]){grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px}}
+@media(min-width:701px) and (max-width:959px){html:root .themes:has([data-theme-choice=cockpit]){grid-template-columns:repeat(4,minmax(0,1fr))}}
+:root[data-theme=cockpit]{
+ --bg:#020d07;--panel:#03140b;--panel-2:#06301a;--track:#0b3a1f;--ink:#5dff95;--ink-2:#63db90;--ink-3:#53bb79;
+ --line:#14522d;--line-2:#247f48;--focus:#ffb347;--radius-card:5px;--radius-control:3px;
+ --font-body:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;--font-display:var(--font-body);
+ --font-num:'Chakra Petch',monospace;--lvl-low:#5dff95;--lvl-low-2:#259b55;--lvl-medium:#caffca;--lvl-medium-2:#64b581;
+ --lvl-high:#ffb347;--lvl-high-2:#ae651f;--lvl-critical:#ff6956;--lvl-critical-2:#b13532
+}
+[data-theme=cockpit] .screen-head{align-items:center;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:12px;flex-wrap:wrap}
+[data-theme=cockpit] h1{font-size:clamp(20px,2.4vw,30px);letter-spacing:.1em;font-weight:700}
+[data-theme=cockpit] .eyebrow{color:var(--focus);margin-bottom:6px}
+[data-theme=cockpit] .theme-section{margin-bottom:24px}
+[data-theme=cockpit] .flight-instruments{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:10px;margin-bottom:16px}
+.flight-instruments>div{position:relative;overflow:hidden;display:grid;align-content:center;min-height:146px}
+.flight-instruments>div,[data-theme=cockpit] :is(.provider-card,.clock-panel){
+ --tick:linear-gradient(var(--ink),var(--ink));
+ border:1px solid var(--line);border-radius:5px;
+ background:var(--tick) top left/12px 2px,var(--tick) top left/2px 12px,var(--tick) bottom right/12px 2px,var(--tick) bottom right/2px 12px,var(--panel);
+ background-repeat:no-repeat
+}
+.flight-instruments b,.flight-instruments span{position:absolute;top:10px;left:13px;z-index:1;font-size:11px;letter-spacing:.14em}
+.flight-instruments span{left:auto;right:12px;color:var(--focus);font-size:10px}
+.flight-instruments svg{display:block;width:100%;height:115px;margin-top:24px}
+.flight-instruments .bank{transform-origin:110px 60px;transition:transform 600ms ease}
+.flight-instruments .radar-beam{animation:cockpit-sweep 4s linear infinite}
+@media(prefers-reduced-motion:no-preference){
+ .flight-instruments .bank-motion{transform-origin:110px 60px;animation:cockpit-bank 4s ease-in-out infinite}
+}
+@keyframes cockpit-bank{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}
+@keyframes cockpit-sweep{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.flight-instruments .radar-beam{animation:none}.flight-instruments .bank{transition:none}}
+.flight-log{padding:32px 14px 10px}
+.flight-log>div>div{display:grid;grid-template-columns:3ch 1fr 8ch;align-items:center;gap:10px;font-size:12px;line-height:1.8}
+.flight-log em{font-style:normal}.flight-log strong{text-align:right}
+.flight-log i{height:8px;background:linear-gradient(to right,currentColor var(--used,0%),var(--track) 0);mask:repeating-linear-gradient(to right,black 0 calc(10% - 2px),transparent calc(10% - 2px) 10%)}
+[data-theme=cockpit] .provider-title{letter-spacing:.12em}
+[data-theme=cockpit] .timer-value{color:var(--focus)}
+[data-theme=cockpit] .meter-segment{border-radius:0}
+[data-theme=cockpit] .theme-button[aria-pressed=true]{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
+[data-theme=cockpit] .percentage{font-weight:700;text-shadow:0 0 14px #5dff9530}
+@media(max-width:760px){
+ [data-theme=cockpit] .flight-instruments{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .flight-instruments>div{min-height:0}.flight-instruments svg{height:auto}
+ .flight-log{grid-column:1/-1}
+ [data-theme=cockpit] .screen-head{gap:12px}
+}
