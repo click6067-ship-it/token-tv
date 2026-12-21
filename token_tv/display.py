@@ -28,6 +28,7 @@ BRAND = {'claude': ('#d97757',), 'codex': ('#2f3aa8', '#9aa0ff'), 'grok': ('#f2f
 FONT_MAIN = '/usr/share/fonts/truetype/dejavu/DejaVuSans'
 FONT_NUMBERS = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono'
 STYLES = ('pixel', 'digital', 'neon', 'retro', 'hud', 'space', 'gameboy', 'arcade', 'retro-dual', 'survival', 'meter')
+SCENE_STYLES = ('arcade', 'meter')
 # Gauge-only levels; labels/percentages always use TEXT, logos retain provider ink.
 GAUGE_LEVELS = ((50, '#76a99a'), (80, '#93c9b9'), (90, '#d1b275'), (101, '#d8877e'))
 STATUS = {'loading': 'WAIT', 'auth_required': 'LOGIN', 'identity_mismatch': 'CHECK',
@@ -422,6 +423,11 @@ def render_pixel(snapshot):
 
 
 def render_page(snapshot, page=0, style='pixel', egg=None):
+    if egg is not None and style != 'arcade' and style in SCENE_STYLES and page in (0, 1):
+        from token_tv.scene_player import play
+        from token_tv.scene_meter import layout
+        return play(snapshot, egg, style, layout)
+
     # Keep the former second-frame URL usable while publishing only one LCD image.
     if page not in (0, 1):
         raise IndexError('Unknown frame')
