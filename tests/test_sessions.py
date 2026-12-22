@@ -214,6 +214,31 @@ class ParseTranscriptTests(unittest.TestCase):
             log = parse_transcript(write_log(self.d, f'e{n}.jsonl', finished + [added]))
             self.assertEqual(len(log.tasks), 2, added)
 
+    def test_a_request_with_an_image_or_an_app_note_is_a_new_request(self):
+        finished = [plan(items=items(('A', 'completed'), ('B', 'completed')), stop='end_turn')]
+        image = {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': ''}}
+        note = '<system-reminder>\nToday is a sample day.\n</system-reminder>'
+        for n, content in enumerate(([image], note + '\nWhat changed?',
+                                     [{'type': 'text', 'text': note}, {'type': 'text', 'text': 'What changed?'}])):
+            with self.subTest(n):
+                asked = dict(prompt(at=5), message={'role': 'user', 'content': content})
+                self.assertEqual(parse_transcript(write_log(self.d, f'a{n}.jsonl', finished + [asked])).tasks, ())
+        alone = dict(prompt(at=5), message={'role': 'user', 'content': [{'type': 'text', 'text': note}]})
+        self.assertEqual(len(parse_transcript(write_log(self.d, 'b.jsonl', finished + [alone])).tasks), 2)
+
+    def test_an_update_that_changes_nothing_keeps_a_finished_list_hidden(self):
+        entries = create('Build', '1') + update('1', 'completed') + [prompt(at=5)] + update('1', 'completed', at=6)
+        self.assertEqual(parse_transcript(write_log(self.d, 'a.jsonl', entries)).tasks, ())
+
+    def test_an_interrupt_stops_the_session_at_once(self):
+        entry, _ = assistant('Bash', at=0, command='make')  # a command the user stopped: it never answers
+        stopped = dict(prompt('[Request interrupted by user for tool use]', at=5))
+        for pairs in ((('A', 'in_progress'), ('B', 'pending')), (('A', 'completed'), ('B', 'in_progress'))):
+            with self.subTest(pairs):
+                log = parse_transcript(write_log(self.d, 'a.jsonl', [plan(items=items(*pairs)), entry, stopped]))
+                self.assertFalse(log.tool_running)
+                self.assertEqual(classify(log, T0 + 60).state, 'stopped')  # not working, nor done
+
     def test_a_task_reopened_after_a_new_request_brings_the_list_back(self):
         entries = create('Build', '1') + create('Ship', '2') + update('1', 'completed') + update('2', 'completed')
         entries += [prompt(at=5)]
@@ -384,6 +409,13 @@ class ReaderTests(unittest.TestCase):
         agent = path.parent / path.stem / 'subagents' / 'agent-1.jsonl'
         agent.parent.mkdir(parents=True)
         agent.write_text('{}\n', encoding='utf-8')  # its own history moves
+        self.assertEqual([s.state for s in SessionReader([self.home]).read(time.time())], ['working'])
+
+    def test_a_fresh_reader_sees_a_subagent_at_work_in_an_old_session(self):
+        path = self.quiet_session('Task', 90)  # the main history quiet for longer than the reader looks back
+        agent = path.parent / path.stem / 'subagents' / 'agent-1.jsonl'
+        agent.parent.mkdir(parents=True)
+        agent.write_text('{}\n', encoding='utf-8')
         self.assertEqual([s.state for s in SessionReader([self.home]).read(time.time())], ['working'])
 
     def test_reader_lets_a_dead_tool_go(self):

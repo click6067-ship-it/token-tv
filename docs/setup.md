@@ -118,10 +118,15 @@ command still running counts for up to eleven (a build at Bash's ten-minute limi
 the session doing something. One with tasks left whose turn ended, or that has said nothing for that long (waiting at
 a permission prompt, say), counts as stopped: a red `STOPPED`
 band with how long ago, first in the loop and ten seconds on screen instead of six, for up to fifteen minutes after it
-last did something. A turn that ends on its last step finished it, unless it said it waits for you. A
-finished one says `DONE` for ten minutes, until a new request starts. Three sessions at most;
+last did something. A turn that ends on its last step finished it, unless it said it waits for you, and one you stop is stopped
+at once. A finished one says `DONE` for ten minutes, until a new request starts: words or an image you send, not the
+notes the app adds on its own. Three sessions at most;
 the face alone when there are none. Times move in ten-minute steps, so time passing alone sends the clock nothing. A
-raised hand or another moment of an agent's goes on at once, not after the session screens.
+raised hand or another moment of an agent's goes on at once, not after the session screens. Switching them off drops
+a loop with them that waits for its turn. When TokenTV finds the clock at a new address by searching the network, it
+turns the session screens off and says so on the dashboard: the clock that answered may not be yours, so no task title
+goes to it until you turn them on again. Each screen plays as short frames: a SmallTV-Ultra answers the network only
+between two frames.
 
 TokenTV reads the task lists from each session's own history, `<home>/projects/*/*.jsonl` in the default Claude home
 (`$CLAUDE_CONFIG_DIR`, else `~/.claude`) and in the home folder of every Claude account in the config: only those

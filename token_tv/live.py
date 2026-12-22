@@ -37,7 +37,7 @@ from token_tv.private_files import open_private, private_dir, write_private
 from token_tv.update import UpdateNotice
 from token_tv.web_assets import HTML, ASSETS, asset
 from token_tv.sources import load_config
-from token_tv.session_faces import SESSION_STYLES, render_session, session_loop
+from token_tv.session_faces import SESSION_MS, SESSION_STYLES, render_session, session_loop
 from token_tv.sessions import SessionReader, homes_from_config
 from token_tv.state import ACTIVE_SECONDS, MIN_FETCH_SECONDS, UsageStore
 
@@ -199,6 +199,18 @@ def reason_of(row):
     if retry:
         return {'text': f'Could not read it ({code}); next try {{at}}', 'at': retry}
     return {'text': f'Could not read it ({code})', 'at': None}
+
+
+def drop_old_loop(state_dir):
+    """Remove a loop with session screens that an earlier build kept in `state_dir`: their titles stay on the clock
+    alone. Told apart by its long still screens, which no face has."""
+    path = state_dir / FILES[1]
+    try:
+        old = max(gif_delays(path.read_bytes()), default=0) >= SESSION_MS
+    except (OSError, ValueError, SyntaxError):
+        return
+    if old:
+        path.unlink(missing_ok=True)
 
 
 LOCKS = {}  # open lock files by path, held for the life of the process (a clock's until another replaces it)
@@ -387,6 +399,8 @@ class DisplayPreferences:
         self.trouble = None  # why pictures do not reach the clock now, for the dashboard
         self.sessions = session_choice(config.get('session_screens'))
         self._reader = None  # made the first time the session screens are on: off, nothing about them is looked up
+        self.note = None  # why the session screens were switched off, for the dashboard (a clock found by searching)
+        self.on_change = None  # called when the session screens change, so a picture waiting for its loop is drawn again
         self.reading = threading.Lock()
         self.held = None  # the screen a key holds on the clock: {'screen', 'key', 'title'}; kept in memory only
         self.hold_count = 0  # moves with every change of what is held: a picture waiting for its loop's end redraws
@@ -411,7 +425,7 @@ class DisplayPreferences:
         with self.lock:
             return {'style': self.style, 'applied_style': self.applied_style,
                     'status': self.status, 'styles': list(STYLES), 'problem': self.trouble,
-                    'sessions': dict(self.sessions), 'session_styles': list(SESSION_STYLES),
+                    'sessions': dict(self.sessions), 'session_styles': list(SESSION_STYLES), 'sessions_note': self.note,
                     'held': None if self.held is None else {'screen': self.held['screen'], 'title': self.held['title']}}
 
     def set_sessions(self, enabled, style):
@@ -424,10 +438,13 @@ class DisplayPreferences:
             write_json(self.path, updated)
             self.config = updated
             self.sessions = choice
+            self.note = None
             if not enabled and self.held and self.held['screen'] >= 2:
                 self.held = None  # no session screens: a held session lets go
                 self.hold_count += 1
         self.changed.set()
+        if self.on_change:
+            self.on_change()
 
     def hold_screen(self, screen, now):
         """Hold screen `screen` on the clock: 0 lets go (the loop again, from the face), 1 the face, n >= 2 the session
@@ -528,10 +545,20 @@ class DisplayPreferences:
             self.status = 'queued' if self.config.get('device_url') else 'preview_only'
         self.changed.set()
 
-    def set_device(self, url):
-        """The clock moved to `url` (the router gave it a new address): kept in the config from now on."""
+    def set_device(self, url, found=False):
+        """The clock moved to `url` (the router gave it a new address): kept in the config from now on. One `found` by
+        searching the network may not be the owner's: the session screens go off, so no task title goes to it until
+        they are turned on again."""
         with self.lock:
             updated = dict(load_config(self.path), device_url=url)
+            if found and self.sessions['enabled']:
+                self.sessions = dict(self.sessions, enabled=False)
+                updated['session_screens'] = self.sessions
+                self.note = ('Working sessions went off: TokenTV found the clock at a new address. '
+                             'Turn them on again to send task titles to it.')
+                if self.held and self.held['screen'] >= 2:
+                    self.held = None  # no session screens: a held session lets go
+                    self.hold_count += 1
             write_json(self.path, updated)
             self.config = updated
 
@@ -1117,6 +1144,7 @@ def main(argv=None, ready=None):
         private_dir(state_dir)  # history, snapshots and the clock's backup: this user's alone
     except OSError as error:
         raise SystemExit(f"TokenTV cannot write its state folder {state_dir} ({error.strerror or error}).")
+    drop_old_loop(state_dir)
     held = {'path': None}  # the clock lock this run holds, as it was taken
     if not (args.once or args.restore_display):
         try:
@@ -1199,10 +1227,14 @@ def main(argv=None, ready=None):
     agents = moments.Moments({account.get('provider') for account in config['accounts']},
                              wake=lambda: (kick.set(), preferences.changed.set('moment')), active=ACTIVE_SECONDS)
 
+    preferences.on_change = kick.set
+
     def version():
-        """What a picture waiting for its loop's end was drawn from: the moments due, the readings in and Arcade's
-        season (x8: one drawn as a season begins or ends is drawn again with the new date's props)."""
-        return agents.count, readings['count'], season_at(time.time()), preferences.hold_count
+        """What a picture waiting for its loop's end was drawn from: the moments due, the readings in, Arcade's season
+        (x8: one drawn as a season begins or ends is drawn again with the new date's props), what a key holds and the
+        session screens (switched off, one waiting with them is not sent)."""
+        return (agents.count, readings['count'], season_at(time.time()), preferences.hold_count,
+                tuple(preferences.snapshot()['sessions'].values()))
 
     def follow_clock():
         """The clock to drive: the address in the config, read again each minute (`start` finding the clock, or
@@ -1491,7 +1523,7 @@ def main(argv=None, ready=None):
                                 let_go(held['path'])
                             held['path'] = path
                             device = candidate
-                            preferences.set_device(moved)
+                            preferences.set_device(moved, found=True)
                             lost['polls'] = 0
                             preferences.changed.set()  # send to it now, not at the next poll
                             print(f"TokenTV found the clock at its new address {moved}.", flush=True)

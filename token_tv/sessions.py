@@ -8,6 +8,7 @@ The task list comes from the two tools that keep one: the desktop app's `update_
 import dataclasses
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -100,9 +101,9 @@ class _TaskTools:
             del self.tasks[str(data['taskId'])]
             return True
         changed = False
-        if data.get('status') in STATUSES:
+        if data.get('status') in STATUSES and data['status'] != task[1]:
             task[1], changed = data['status'], True
-        if isinstance(data.get('subject'), str) and data['subject']:
+        if isinstance(data.get('subject'), str) and data['subject'] and data['subject'] != task[0]:
             task[0], changed = data['subject'], True
         return changed
 
@@ -114,18 +115,33 @@ APP_WORDS = ('<task-notification>', '<system-reminder>', '<local-command-', '<co
              '[Request interrupted')  # user entries the app writes itself: a task's news, a stop, a local command
 
 
+APP_NOTE = re.compile(r'<system-reminder>.*?</system-reminder>', re.S)  # a note the app puts before the user's words
+
+
+def _texts(content):
+    """The texts of a user entry's content, a string or blocks."""
+    if isinstance(content, str):
+        return [content]
+    return [str(b.get('text', '')) for b in content if isinstance(b, dict) and b.get('type') == 'text']
+
+
 def _prompt(entry, content):
-    """Whether a user entry is a new request typed by the user (not a tool's answer, not one the app adds itself)."""
+    """Whether a user entry is a new request typed by the user (not a tool's answer, not one the app adds itself): an
+    image, or words once the app's own notes are set aside."""
     if any(entry.get(flag) for flag in ('isMeta', 'isSidechain', 'isCompactSummary', 'isVisibleInTranscriptOnly')):
         return False
-    if isinstance(content, str):
-        texts = [content]
-    elif any(isinstance(b, dict) and b.get('type') == 'tool_result' for b in content):
+    blocks = [] if isinstance(content, str) else [b for b in content if isinstance(b, dict)]
+    if any(b.get('type') == 'tool_result' for b in blocks):
         return False
-    else:
-        texts = [str(b.get('text', '')) for b in content if isinstance(b, dict) and b.get('type') == 'text']
-    texts = [t.strip() for t in texts if t.strip()]
-    return bool(texts) and not any(t.startswith(APP_WORDS) for t in texts)
+    if any(b.get('type') in ('image', 'document') for b in blocks):
+        return True
+    words = [APP_NOTE.sub('', t).strip() for t in _texts(content)]
+    return any(w and not w.startswith(APP_WORDS) for w in words)
+
+
+def _interrupt(content):
+    """Whether a user entry is the app saying the user stopped the turn (a tool that never answers included)."""
+    return any(t.strip().startswith('[Request interrupted') for t in _texts(content))
 
 
 class _Transcript:
@@ -140,6 +156,7 @@ class _Transcript:
         self.title, self.activity, self.turn_ended = None, None, False
         self.running = set()  # tool_use ids still working (no result yet)
         self.asked = False  # the app's wrap_up said the turn waits for the user
+        self.stopped = False  # the user stopped the turn: it ended there, its step not done
 
     def chosen(self):
         return self.plan.tasks if self.last == 'plan' else list(self.tools.tasks.values()) if self.last == 'tools' else []
@@ -147,7 +164,7 @@ class _Transcript:
     def finished(self):
         """Whether the app's list is over though its last step was never checked off: Claude ends its turn on that step
         and the app checks it off itself, so no `update_plan` says so. Not while the turn waits for the user."""
-        return (self.turn_ended and self.last == 'plan' and not self.asked
+        return (self.turn_ended and self.last == 'plan' and not self.asked and not self.stopped
                 and bool(self.plan.tasks) and all(t[1] != 'pending' for t in self.plan.tasks))
 
     def take(self, entry):
@@ -162,9 +179,12 @@ class _Transcript:
             self.activity = when if self.activity is None else max(self.activity, when)
         message = entry.get('message') if isinstance(entry.get('message'), dict) else {}
         over = self.finished()  # before this entry opens the turn again
-        self.turn_ended = kind == 'assistant' and message.get('stop_reason') == 'end_turn'
         raw = message.get('content')
         content = raw if isinstance(raw, list) else []
+        self.stopped = kind == 'user' and _interrupt(raw if isinstance(raw, str) else content)
+        self.turn_ended = kind == 'assistant' and message.get('stop_reason') == 'end_turn' or self.stopped
+        if self.stopped:
+            self.running.clear()  # a tool stopped with it never answers
         if kind == 'user' and _prompt(entry, raw if isinstance(raw, str) else content):
             self.running.clear()
             self.asked = False
@@ -361,6 +381,13 @@ def _subagents_moved(path):
     return newest
 
 
+def _busy_subagent(path, now):
+    """Whether a subagent of the session in `path` wrote in the last TOOL_KEEP seconds: its history may be quiet for
+    an hour while it works. Looked at on a reader's first read only, so one started anew agrees with one that ran on."""
+    moved = _subagents_moved(path)
+    return moved is not None and moved > now - TOOL_KEEP
+
+
 class SessionReader:
     """The sessions of `homes` worth a screen. A history file is read on only once its size or time changes, and
     then only its new lines."""
@@ -368,6 +395,7 @@ class SessionReader:
     def __init__(self, homes):
         self.homes = [Path(h) for h in homes]
         self.seen = {}  # path -> ((size, mtime_ns), _Transcript)
+        self.looked = False  # read once already: a history quiet for long is then read only if one of its tools runs
 
     def _look(self, path, now):
         """((mark, transcript), the session worth a screen or None) for the history `path`, read on from the cache
@@ -403,12 +431,12 @@ class SessionReader:
         return session
 
     def read(self, now):
-        found, kept = [], {}
+        found, kept, first = [], {}, not self.looked
         for home in self.homes:
             for path, listed in _histories(home):
                 cached = self.seen.get(str(path))
                 running = bool(cached and cached[1].running)
-                if listed.st_mtime < now - LOOK_BACK and not running:
+                if listed.st_mtime < now - LOOK_BACK and not running and not (first and _busy_subagent(path, now)):
                     continue
                 if listed.st_mtime < now - STOPPED_KEEP and cached and not running:
                     kept[str(path)] = cached  # read already: quiet, and nothing of it running
@@ -419,5 +447,5 @@ class SessionReader:
                 kept[str(path)] = entry
                 if session is not None:
                     found.append(session)
-        self.seen = kept
+        self.seen, self.looked = kept, True
         return select(found)
