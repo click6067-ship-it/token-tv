@@ -96,6 +96,19 @@ class PreferenceTests(unittest.TestCase):
             prefs.set_sessions(True, 'list')
             self.assertEqual(prefs.screens(time.time()), [])  # on: no sessions, and still the usual face
 
+    def test_a_clock_found_by_searching_gets_no_task_titles_until_they_are_turned_on_again(self):
+        history(self.home, time.time() - 30)
+        prefs = self.prefs()
+        prefs.set_sessions(True, 'mascot')
+        prefs.set_device('http://192.0.2.7', found=True)  # the one clock of its kind that answered on the network
+        self.assertEqual(load_config(self.path)['device_url'], 'http://192.0.2.7')
+        self.assertEqual(prefs.screens(time.time()), [])
+        self.assertEqual(load_config(self.path)['session_screens'], {'enabled': False, 'style': 'mascot'})
+        self.assertIn('new address', prefs.snapshot()['sessions_note'])
+        prefs.set_sessions(True, 'mascot')  # picked again on the dashboard
+        self.assertEqual([s.title for s in prefs.screens(time.time())], ['Sample session'])
+        self.assertIsNone(prefs.snapshot()['sessions_note'])
+
     def test_screens_only_when_on(self):
         history(self.home, time.time() - 30)
         prefs = self.prefs()
@@ -271,6 +284,52 @@ class LoopTests(unittest.TestCase):
         rig.clock.settle()
         self.assertGreater(len(rig.uploads()), sent)
         self.assertEqual(screen_times(rig.showing()[0])[-1], 6000)
+
+    def test_switching_off_drops_the_picture_waiting_for_its_loop(self):
+        history(self.home, time.time() - 30)
+        rig = Rig(self)
+        face = rig.showing()[0]
+        self.switch_on(rig)  # the loop with the session waits for the face's loop to end
+        conn = http.client.HTTPConnection('127.0.0.1', rig.port, timeout=5)
+        conn.request('POST', '/display/sessions', json.dumps({'enabled': False, 'style': 'list'}),
+                     {'Content-Type': 'application/json'})
+        self.assertEqual(conn.getresponse().status, 200)
+        rig.clock.advance(3 * rig.loop(face))
+        rig.clock.settle()
+        self.assertFalse([image for _, image in rig.played if 6000 in screen_times(image)])
+
+    def test_a_clock_found_by_searching_gets_the_face_alone(self):
+        import socket
+        with socket.socket() as probe:  # an address nothing answers at: the clock's old one
+            probe.bind(('127.0.0.1', 0))
+            old = f'http://127.0.0.1:{probe.getsockname()[1]}'
+        history(self.home, time.time() - 30)
+        found = {}
+        with mock.patch.object(live, 'relocate', side_effect=lambda *a, **k: found.get('url')):
+            rig = Rig(self, model='ultra', address=old)
+            self.switch_on(rig)
+            found['url'] = rig.url
+            for _ in range(40):
+                rig.clock.advance(rig.poll)
+                rig.clock.settle()
+                if rig.uploads():
+                    break
+        self.assertTrue(rig.uploads())  # the picture reached the clock at its new address
+        self.assertNotIn(6000, screen_times(rig.showing()[0]))  # with no task titles on it
+        self.assertEqual(json.loads((rig.dir / 'config.json').read_text(encoding='utf-8'))['session_screens']['enabled'], False)
+
+    def test_an_old_loop_with_titles_is_removed_at_start(self):
+        from token_tv import gif
+        state = temp_dir(self)
+        frames = gif.indexed([Image.new('RGB', (240, 240), c) for c in ('black', 'white')], 'Old loop')
+        (state / 'tokentv.gif').write_bytes(gif.encode(frames, [70, 6000]))  # an earlier build kept its titles here
+        (state / 'tokentv.jpg').write_bytes(b'kept')  # a face of its own: left alone
+        live.drop_old_loop(state)
+        self.assertFalse((state / 'tokentv.gif').exists())
+        self.assertTrue((state / 'tokentv.jpg').exists())
+        (state / 'tokentv.gif').write_bytes(gif.encode(frames, [70, 70]))  # an Arcade face: kept
+        live.drop_old_loop(state)
+        self.assertTrue((state / 'tokentv.gif').exists())
 
     def test_a_loop_with_session_titles_is_not_kept_on_disk(self):
         history(self.home, time.time() - 30)
