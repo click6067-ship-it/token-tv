@@ -22,9 +22,9 @@ def off_season(test):
 
 def quiet_noon():
     """An instant for a test that needs one but no particular one: noon on 2027-06-02 (a Wednesday, in no season) on
-    this computer's clock, in the zone it is in now. The computer's own time can be anywhere: a minute after its clocks
-    went back across midnight (a minute earlier, a later date), or, never set, in 1970's first second (int() of it, 0).
-    No zone in tzdata (2026f) changes its clocks within a day of this noon."""
+    this computer's clock, in the zone it is in now. The computer's own time can be a minute after its clocks went back
+    across midnight, when a minute earlier was a later date. No zone in tzdata (2026f) changes its clocks within a day
+    of this noon."""
     return time.mktime((2027, 6, 2, 12, 0, 0, 0, 0, -1))
 
 

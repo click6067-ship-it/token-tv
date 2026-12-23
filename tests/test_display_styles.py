@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from PIL import Image
 
@@ -19,7 +19,6 @@ from token_tv.sources import load_config
 from token_tv.state import UsageStore
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
 import helpers  # noqa: E402
-from test_moments import FrozenTime  # noqa: E402
 
 
 class DisplayStyleTests(unittest.TestCase):
@@ -28,9 +27,6 @@ class DisplayStyleTests(unittest.TestCase):
         account = {'key': 'a', 'alias': 'CLAUDE A', 'provider': 'claude', 'email': 'owner@example.com'}
         row = dict(account, status='ok', windows=[{'label': 'WEEK', 'used_percent': 94, 'resets_at': None}], fetched_at=100)
         fetch = Mock(return_value=row)
-        clock = patch('token_tv.state.time', FrozenTime(100))  # the store judges the reading at its own time
-        clock.start()
-        self.addCleanup(clock.stop)
         store = UsageStore([account], fetch=fetch)
         store.refresh()
         baseline = copy.deepcopy(store.snapshot())
