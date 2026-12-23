@@ -239,6 +239,50 @@ class ParseTranscriptTests(unittest.TestCase):
                 self.assertFalse(log.tool_running)
                 self.assertEqual(classify(log, T0 + 60).state, 'stopped')  # not working, nor done
 
+    def test_a_stopped_turn_stays_stopped_until_claude_or_the_user_goes_on(self):
+        entry, use_id = assistant('Bash', at=0, command='make')
+        stopped = [plan(items=items(('A', 'in_progress'), ('B', 'pending'))), entry,
+                   prompt('[Request interrupted by user for tool use]', at=5)]
+        note = '<system-reminder>\nToday is a sample day.\n</system-reminder>'
+        for n, late in enumerate((result(use_id, at=8), prompt(note, at=8), dict(prompt('added', at=8), isMeta=True))):
+            with self.subTest(n):
+                log = parse_transcript(write_log(self.d, f'a{n}.jsonl', stopped + [late]))
+                self.assertEqual(classify(log, T0 + 60).state, 'stopped')
+        for n, more in enumerate((prompt(at=8), assistant('Bash', at=8, command='ls')[0])):  # the turn after it
+            with self.subTest(n):
+                log = parse_transcript(write_log(self.d, f'b{n}.jsonl', stopped + [more]))
+                self.assertEqual(classify(log, T0 + 60).state, 'working')
+
+    def test_an_app_note_after_the_last_step_opens_nothing(self):
+        note = prompt('<system-reminder>\nToday is a sample day.\n</system-reminder>', at=20)
+        log = self.ended(('A', 'completed'), ('B', 'in_progress'), then=[note])
+        self.assertEqual(classify(log, T0 + 60).state, 'done')
+        log = self.ended(('A', 'completed'), ('B', 'in_progress'), then=[note, prompt(at=30)])
+        self.assertEqual(log.tasks, ())  # the next real request puts the finished list away
+
+    def test_a_stop_or_a_question_wins_over_a_fully_checked_list(self):
+        checked = plan(items=items(('A', 'completed'), ('B', 'completed')))
+        asked = [assistant('mcp__ccd_turn__wrap_up', at=5, recap='ok', blocked=True)[0], assistant(at=6, stop='end_turn')[0]]
+        for n, end in enumerate(([prompt('[Request interrupted by user]', at=5)], asked)):
+            with self.subTest(n):
+                log = parse_transcript(write_log(self.d, f'a{n}.jsonl', [checked] + end))
+                self.assertEqual(classify(log, T0 + 60).state, 'stopped')
+                log = parse_transcript(write_log(self.d, f'b{n}.jsonl', [checked] + end + [prompt(at=9)]))
+                self.assertEqual(log.tasks, ())  # answered: that list is over
+
+    def test_a_question_is_over_once_claude_goes_on(self):
+        log = parse_transcript(write_log(self.d, 'a.jsonl', [
+            plan(items=items(('A', 'completed'), ('B', 'in_progress'))),
+            assistant('mcp__ccd_turn__wrap_up', at=5, recap='ok', blocked=True)[0],
+            assistant(at=6, stop='end_turn')[0], assistant(at=6, stop='end_turn')[0]]))  # (one answer, two entries)
+        self.assertEqual(classify(log, T0 + 60).state, 'stopped')
+        log = parse_transcript(write_log(self.d, 'b.jsonl', [
+            plan(items=items(('A', 'completed'), ('B', 'in_progress'))),
+            assistant('mcp__ccd_turn__wrap_up', at=5, recap='ok', blocked=True)[0], assistant(at=6, stop='end_turn')[0],
+            prompt('<task-notification> a task ended', at=8), assistant('Bash', at=9, command='ls')[0],
+            assistant(at=12, stop='end_turn')[0]]))
+        self.assertEqual(classify(log, T0 + 60).state, 'done')
+
     def test_a_task_reopened_after_a_new_request_brings_the_list_back(self):
         entries = create('Build', '1') + create('Ship', '2') + update('1', 'completed') + update('2', 'completed')
         entries += [prompt(at=5)]

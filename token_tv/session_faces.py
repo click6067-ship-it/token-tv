@@ -260,7 +260,8 @@ def _render_mascot(session, position, total, now):
     elif session.state == 'stopped' and getattr(session, 'waiting', False):
         label, text = 'WAITING FOR YOU', said or 'Codex asked you something'
     elif current is None:
-        label, text = 'DONE', f'All {count} tasks done'
+        label = 'DONE' if session.state == 'done' else 'TASKS'  # (stopped with every task checked: not done)
+        text = f'All {count} tasks done' if session.state == 'done' else f'All {count} checked'
     else:
         label = 'DOING' if session.tasks[current].status == 'in_progress' else 'NEXT'
         text = session.tasks[current].title
@@ -430,17 +431,18 @@ def _one_palette(frames):
         return [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
 
 
-def _encode(face_frames, sessions, style, now):
+def _encode(face_frames, sessions, style, now, longest=None):
     screens = [(render_session(s, style, n, len(sessions), now), STOPPED_MS if s.state == 'stopped' else SESSION_MS)
                for n, s in enumerate(sessions, 1)]
     pairs = face_frames + screens
-    return gif.encode(_one_palette([frame for frame, _ in pairs]), [ms for _, ms in pairs], LONGEST_FRAME_MS)
+    return gif.encode(_one_palette([frame for frame, _ in pairs]), [ms for _, ms in pairs], longest)
 
 
-def session_loop(face, sessions, style, now, drawn=None):
+def session_loop(face, sessions, style, now, drawn=None, longest=None):
     """One GIF with the usual face (`face`, the bytes the clock would get) and then a screen per session, in the order
     given; `face` itself when there are none. When it would be over GIF_LIMIT, sessions leave from the end, the
-    stopped ones last; when none fits, `face` again. `drawn`, a list, gets the sessions that made it in."""
+    stopped ones last; when none fits, `face` again. `drawn`, a list, gets the sessions that made it in.
+    `longest`: no frame over that many ms (LONGEST_FRAME_MS, for an Ultra; an SD_PRO adds its own pace to each)."""
     sessions = list(sessions)
     if drawn is not None:
         drawn.clear()
@@ -448,7 +450,7 @@ def session_loop(face, sessions, style, now, drawn=None):
         return face
     face_frames = _face_frames(face)
     while sessions:
-        loop = _encode(face_frames, sessions, style, now)
+        loop = _encode(face_frames, sessions, style, now, longest)
         if len(loop) <= GIF_LIMIT:
             if drawn is not None:
                 drawn.extend(sessions)

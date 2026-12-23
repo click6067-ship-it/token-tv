@@ -31,6 +31,7 @@ class SessionLog:
     last_activity: float | None  # epoch seconds of the last assistant or user entry
     turn_ended: bool
     tool_running: bool = False  # a tool call (a build, a subagent) has not answered yet
+    unfinished: bool = False  # its turn ended with work left: the user stopped it, or it waits for the user
 
 
 def _when(text):
@@ -178,16 +179,23 @@ class _Transcript:
         if when is not None:
             self.activity = when if self.activity is None else max(self.activity, when)
         message = entry.get('message') if isinstance(entry.get('message'), dict) else {}
-        over = self.finished()  # before this entry opens the turn again
         raw = message.get('content')
         content = raw if isinstance(raw, list) else []
-        self.stopped = kind == 'user' and _interrupt(raw if isinstance(raw, str) else content)
-        self.turn_ended = kind == 'assistant' and message.get('stop_reason') == 'end_turn' or self.stopped
-        if self.stopped:
+        said = raw if isinstance(raw, str) else content
+        # Only Claude going on or a new request opens a turn that ended: a late tool result or a note of the app's
+        # after it changes nothing.
+        if kind == 'assistant':
+            ended = message.get('stop_reason') == 'end_turn'
+            if self.turn_ended and not ended:  # a new turn without a request (a task's news, say)
+                self.asked = False
+            self.turn_ended, self.stopped = ended, False
+        elif _interrupt(said):
+            self.turn_ended = self.stopped = True
             self.running.clear()  # a tool stopped with it never answers
-        if kind == 'user' and _prompt(entry, raw if isinstance(raw, str) else content):
+        elif _prompt(entry, said):
+            over = self.finished()  # before this request opens the turn again
+            self.turn_ended = self.stopped = self.asked = False
             self.running.clear()
-            self.asked = False
             listed = self.chosen()
             if over or listed and all(t[1] == 'completed' for t in listed):  # a new request: that list is over, out of sight
                 self.hidden = True
@@ -226,7 +234,8 @@ class _Transcript:
         tasks = () if self.hidden else tuple(Task(t, 'completed' if over else s) for t, s in self.chosen())
         return SessionLog(path=str(self.path), project=self.path.parent.name, title=self.title,
                           tasks=tasks, last_activity=self.activity,
-                          turn_ended=self.turn_ended, tool_running=bool(self.running) and not self.turn_ended)
+                          turn_ended=self.turn_ended, tool_running=bool(self.running) and not self.turn_ended,
+                          unfinished=self.turn_ended and (self.stopped or self.asked))
 
 
 def read_on(transcript, path):
@@ -299,7 +308,7 @@ def classify(log, now):
     if not log.tasks or log.last_activity is None:
         return None
     quiet = now - log.last_activity
-    if all(t.status == 'completed' for t in log.tasks):
+    if all(t.status == 'completed' for t in log.tasks) and not log.unfinished:
         state = 'done' if quiet <= DONE_KEEP else None
     elif not log.turn_ended and (quiet <= IDLE_STOP or log.tool_running and quiet <= TOOL_KEEP):
         state = 'working'

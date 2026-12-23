@@ -109,6 +109,16 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual([s.title for s in prefs.screens(time.time())], ['Sample session'])
         self.assertIsNone(prefs.snapshot()['sessions_note'])
 
+    def test_a_new_address_that_cannot_be_saved_changes_nothing(self):
+        prefs = self.prefs()
+        prefs.set_sessions(True, 'list')
+        before = self.path.read_bytes()
+        with mock.patch.object(live, 'write_json', side_effect=PermissionError('in use')), self.assertRaises(OSError):
+            prefs.set_device('http://192.0.2.7', found=True)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(prefs.snapshot()['sessions'], {'enabled': True, 'style': 'list'})
+        self.assertIsNone(prefs.snapshot()['sessions_note'])
+
     def test_screens_only_when_on(self):
         history(self.home, time.time() - 30)
         prefs = self.prefs()
@@ -298,6 +308,108 @@ class LoopTests(unittest.TestCase):
         rig.clock.settle()
         self.assertFalse([image for _, image in rig.played if 6000 in screen_times(image)])
 
+    def off_while_drawing(self, rig_of, then=lambda rig: None):
+        """The pictures with session screens a Rig's clock got when Off is saved as the first of them is drawn."""
+        rigs, real = {}, live.with_sessions
+
+        def drawing(image, sessions, *args, **kwargs):
+            out = real(image, sessions, *args, **kwargs)
+            if sessions and 'off' not in rigs:
+                rigs['off'] = True
+                conn = http.client.HTTPConnection('127.0.0.1', rigs['rig'].port, timeout=5)
+                conn.request('POST', '/display/sessions', json.dumps({'enabled': False, 'style': 'list'}),
+                             {'Content-Type': 'application/json'})
+                self.assertEqual(conn.getresponse().status, 200)
+            return out
+        with mock.patch.object(live, 'with_sessions', drawing):
+            rig = rig_of(rigs)
+            then(rig)
+            rig.clock.advance(3 * rig.poll)
+            rig.clock.settle()
+        self.assertIn('off', rigs)  # it was drawn
+        self.assertTrue(rig.played)  # and the usual face still goes
+        return [image for _, image in rig.played if 6000 in screen_times(image)[1:]]
+
+    def test_off_while_the_first_picture_is_drawn_sends_no_titles(self):
+        history(self.home, time.time() - 30)
+
+        class On(Rig):
+            """A Rig whose config has the session screens on from the start."""
+            def start(self):
+                path = self.dir / 'config.json'
+                saved = dict(json.loads(path.read_text(encoding='utf-8')), session_screens={'enabled': True, 'style': 'list'})
+                path.write_text(json.dumps(saved), encoding='utf-8')
+                rigs['rig'] = self
+                super().start()
+        rigs = {}
+
+        def rig_of(shared):
+            nonlocal rigs
+            rigs = shared
+            return On(self)
+        self.assertEqual(self.off_while_drawing(rig_of), [])
+
+    def test_off_while_drawing_after_a_still_face_sends_no_titles(self):
+        history(self.home, time.time() - 30)
+
+        def rig_of(shared):
+            shared['rig'] = rig = Rig(self)
+            conn = http.client.HTTPConnection('127.0.0.1', rig.port, timeout=5)
+            conn.request('POST', '/display/style', json.dumps({'style': 'digital'}), {'Content-Type': 'application/json'})
+            self.assertEqual(conn.getresponse().status, 200)
+            rig.clock.advance(2 * rig.poll)
+            rig.clock.settle()
+            return rig
+        self.assertEqual(self.off_while_drawing(rig_of, self.switch_on), [])
+
+    def test_only_an_ultra_gets_its_screens_in_short_frames(self):
+        history(self.home, time.time() - 30)
+        for model in ('ultra', 'sdpro'):
+            with self.subTest(model):
+                rig = Rig(self, model=model)
+                self.switch_on(rig)
+                rig.clock.advance(3 * rig.loop(rig.showing()[0]))
+                rig.clock.settle()
+                shown = rig.showing()[0]
+                self.assertEqual(screen_times(shown)[-1], 6000)
+                self.assertEqual(max(gif_delays(shown)), 500 if model == 'ultra' else 6000)  # (no pace added on an SD_PRO)
+
+    def test_a_found_clock_waits_for_its_address_to_be_saved(self):
+        import socket
+        with socket.socket() as probe:  # an address nothing answers at: the clock's old one
+            probe.bind(('127.0.0.1', 0))
+            old = f'http://127.0.0.1:{probe.getsockname()[1]}'
+        history(self.home, time.time() - 30)
+        found = {}
+
+        def search(*args, **kwargs):
+            if found.get('broken'):  # the config cannot be read just as the clock is found
+                (rig.dir / 'config.json').write_text('{', encoding='utf-8')
+                found['searched'] = True
+            return found.get('url')
+        with mock.patch.object(live, 'relocate', side_effect=search):
+            rig = Rig(self, model='ultra', address=old)
+            self.switch_on(rig)
+            saved = (rig.dir / 'config.json').read_text(encoding='utf-8')
+            found.update(url=rig.url, broken=True)
+            for _ in range(13):
+                rig.clock.advance(rig.poll)
+                rig.clock.settle()
+            self.assertTrue(found.get('searched'))
+            self.assertEqual(rig.uploads(), [])  # neither the titles nor the face: the old address is still the one
+            self.assertTrue(rig.thread.is_alive())
+            found['broken'] = False
+            (rig.dir / 'config.json').write_text(saved, encoding='utf-8')
+            for _ in range(40):
+                rig.clock.advance(rig.poll)
+                rig.clock.settle()
+                if rig.uploads():
+                    break
+        self.assertTrue(rig.uploads())
+        self.assertNotIn(6000, screen_times(rig.showing()[0]))
+        config = json.loads((rig.dir / 'config.json').read_text(encoding='utf-8'))
+        self.assertEqual((config['device_url'], config['session_screens']['enabled']), (rig.url, False))
+
     def test_a_clock_found_by_searching_gets_the_face_alone(self):
         import socket
         with socket.socket() as probe:  # an address nothing answers at: the clock's old one
@@ -330,6 +442,38 @@ class LoopTests(unittest.TestCase):
         (state / 'tokentv.gif').write_bytes(gif.encode(frames, [70, 70]))  # an Arcade face: kept
         live.drop_old_loop(state)
         self.assertTrue((state / 'tokentv.gif').exists())
+
+    def test_an_old_loop_in_use_elsewhere_costs_nothing_and_goes_later(self):
+        from pathlib import Path
+        from token_tv import gif
+        state = temp_dir(self)
+        frames = gif.indexed([Image.new('RGB', (240, 240), c) for c in ('black', 'white')], 'Old loop')
+        old = state / 'tokentv.gif'
+        old.write_bytes(gif.encode(frames, [70, 6000]))
+        locked, unlink, replace = {'on': True}, Path.unlink, os.replace
+
+        def busy_unlink(path, *args, **kwargs):
+            if locked['on'] and path.name == 'tokentv.gif':
+                raise PermissionError(13, 'in use by another program')
+            return unlink(path, *args, **kwargs)
+
+        def busy_replace(source, target, *args, **kwargs):
+            if locked['on'] and str(target).endswith('tokentv.gif'):
+                raise PermissionError(13, 'in use by another program')
+            return replace(source, target, *args, **kwargs)
+        said = io.StringIO()
+        with mock.patch.object(Path, 'unlink', busy_unlink), mock.patch.object(os, 'replace', busy_replace), \
+                mock.patch('sys.stdout', said):
+            rig = Rig(self, state_dir=state)
+            self.assertTrue(rig.played)  # an Arcade face, whose own copy goes by that name: on the clock all the same
+            rig.clock.advance(3 * rig.poll)
+            rig.clock.settle()
+            self.assertEqual(said.getvalue().count('old picture with task titles'), 1)  # said once
+            self.assertTrue(old.exists())
+            locked['on'] = False
+            rig.clock.advance(3 * rig.poll)
+            rig.clock.settle()
+        self.assertFalse(old.exists() and max(gif_delays(old.read_bytes())) >= 6000)  # gone, or a plain face's copy
 
     def test_a_loop_with_session_titles_is_not_kept_on_disk(self):
         history(self.home, time.time() - 30)
