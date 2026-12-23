@@ -1,16 +1,20 @@
 import base64
 import io
 import json
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
 from token_tv import arcade, lockbox
 from token_tv.sample import D, snapshot
 from token_tv.state import UsageStore
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402
 
 
 def at(hour, minute=0, day=29):
@@ -197,6 +201,7 @@ class LockboxTests(unittest.TestCase):
             server.shutdown()
 
     def test_a_found_scene_saves_as_a_gif_with_the_mark_and_a_locked_one_gives_nothing(self):
+        helpers.off_season(self)
         import io as bytes_io
         import threading
         from PIL import Image
@@ -214,8 +219,10 @@ class LockboxTests(unittest.TestCase):
         import sys
         sys.path.insert(0, str(sys_path))
         from test_security import ask
-        status, shown = ask(handler, f'/collection/{check}.gif')
-        status, saved = ask(handler, f'/collection/{check}.gif?save=1')
+        # each request draws the scene anew: both at one instant, or the second can fall past 11 pm (dimmed)
+        with mock.patch('token_tv.arcade.time.time', return_value=time.time()):
+            status, shown = ask(handler, f'/collection/{check}.gif')
+            status, saved = ask(handler, f'/collection/{check}.gif?save=1')
         self.assertEqual(status, 200)
         picture = Image.open(bytes_io.BytesIO(saved))
         stage = live.STAGE[3] - live.STAGE[1]
@@ -355,6 +362,7 @@ class FactTests(unittest.TestCase):
 
 class ReviewFixTests(unittest.TestCase):
     def test_a_badge_leaves_the_reset_countdown_alone(self):
+        helpers.off_season(self)
         now = time.time()
         data = snapshot(now, [('codex_a', 'CODEX A', 'codex', [('WEEK', 50, 3 * D)])])
         stage = tuple(Image.new('RGB', (120, 71)) for _ in range(2))
@@ -365,6 +373,7 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(plain.tobytes(), boxed.tobytes())
 
     def test_unique_and_legend_open_with_a_whole_screen_cut_in_and_rare_without(self):
+        helpers.off_season(self)
         now = time.time()
         data = snapshot(now, [('codex_a', 'CODEX A', 'codex', [('WEEK', 50, 3 * D)])])
         stage = tuple(Image.new('RGB', (120, 71)) for _ in range(2))
@@ -672,7 +681,7 @@ class FifthAccountTests(unittest.TestCase):
         earlier = now - min(60, (now - today) / 2)  # earlier today, even a minute after midnight
         store.restore({'accounts': {'a': {'rose_at': earlier, 'active_since': earlier - 3600}}})
         previous = dict(store.rows['a'], windows=[{'label': 'WEEK', 'used_percent': 10}], status='ok', fetched_at=earlier)
-        row = {'status': 'ok', 'fetched_at': time.time(), 'windows': [{'label': 'WEEK', 'used_percent': 11}]}
+        row = {'status': 'ok', 'fetched_at': now, 'windows': [{'label': 'WEEK', 'used_percent': 11}]}
         self.assertNotIn('first_today', {i['kind'] for i in news_of(previous, row)})  # it already worked today
 
     def test_a_one_off_plays_for_an_account_the_clock_does_not_cycle_through(self):
@@ -707,6 +716,7 @@ class UnknownReadingTests(unittest.TestCase):
 
 class TierTests(unittest.TestCase):
     def test_each_tier_marks_the_header_and_a_legend_runs_a_rainbow(self):
+        helpers.off_season(self)
         now = time.time()
         data = snapshot(now, [('codex_a', 'CODEX A', 'codex', [('WEEK', 50, 3 * D)])])
         stage = tuple(Image.new('RGB', (120, 71), (20, 20, 20)) for _ in range(3))

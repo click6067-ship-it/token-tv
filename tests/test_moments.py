@@ -16,7 +16,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-from helpers import own_tmp, temp_dir
+from helpers import off_season, own_tmp, temp_dir
 from test_device import sd_pro_clock, serve, ultra_clock
 
 from token_tv import arcade, display, live, moments, readout, sources, state
@@ -1298,10 +1298,13 @@ class Rig:
     seconds to its reset)]}, then set() and write(). The first reading is taken as TokenTV starts (`t0`), the next
     every `poll` seconds. `delay`: every send takes that long on the clock; `late`: the first one only (its picture,
     and so its loop, goes on that much later); `switch_off`: turning a slot off takes that long (the animation holds
-    meanwhile, as for every request)."""
+    meanwhile, as for every request). `at` is the computer's time unless given, so Arcade is off season, unless
+    `season`: then it goes by the date, as TokenTV does."""
     def __init__(self, test, providers=('claude',), state_dir=None, poll_seconds=None, frame_ms=None, wall=False,
-                 windows=None, model='sdpro', delay=0, at=None, late=0, switch_off=0, first_copy=None):
+                 windows=None, model='sdpro', delay=0, at=None, late=0, switch_off=0, first_copy=None, season=False):
         self.test = test
+        if not season:
+            off_season(test)
         self.dir = temp_dir(test)
         own_tmp(test)  # the clock locks
         self.clock = FakeClock()
