@@ -18,7 +18,7 @@ from urllib.request import Request, urlopen
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-from helpers import quiet_noon, temp_dir  # noqa: E402
+from helpers import temp_dir  # noqa: E402
 from test_moments import Rig  # noqa: E402
 
 from token_tv import readout, survival  # noqa: E402
@@ -239,9 +239,7 @@ class FaceTests(unittest.TestCase):
 
     def test_the_same_readings_draw_the_same_picture(self):
         snap = data(('claude_a', 'CLAUDE A', 'claude', [('5H', 40, 2 * H), ('WEEK', 40, 3 * D)], {'today': .3}))
-        # both at the readings' own instant: a reset a day or more off is drawn with its weekday, a nearer one without
-        with mock.patch('token_tv.readout.time.time', return_value=NOW):
-            self.assertEqual(render_page(snap, style='survival'), render_page(snap, style='survival'))
+        self.assertEqual(render_page(snap, style='survival'), render_page(snap, style='survival'))
         snap['accounts']['claude_a']['windows'][0]['used_percent'] = 45
         self.assertNotEqual(face(snap).tobytes(), face(data(('claude_a', 'CLAUDE A', 'claude',
                                                              [('5H', 40, 2 * H), ('WEEK', 40, 3 * D)], {'today': .3}))).tobytes())
@@ -260,8 +258,7 @@ class ClockTests(unittest.TestCase):
 
     def test_on_the_clock_it_changes_with_the_readings_only(self):
         # (Codex: read every minute, as a Claude account is not; on `wall`, as the readings change: Rig.write)
-        # (at noon: where the clocks go back across midnight the date goes back too, and today's use with it)
-        rig = Rig(self, providers=('codex',), wall=True, at=quiet_noon())
+        rig = Rig(self, providers=('codex',), wall=True)
         arcade, began = rig.showing()
         self.pick(rig, 'survival')
         due = rig.end_of_loop()

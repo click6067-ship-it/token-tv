@@ -676,11 +676,12 @@ class FifthAccountTests(unittest.TestCase):
     def test_a_restart_remembers_when_each_account_last_worked(self):
         from token_tv.state import news_of
         store = UsageStore([{'key': 'a', 'alias': 'A', 'provider': 'codex'}], fetch=lambda _: None)
-        now = helpers.quiet_noon()  # on the computer's own clock a minute earlier can be another date (helpers.py)
-        earlier = now - 60  # earlier the same day
+        now = time.time()
+        today = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+        earlier = now - min(60, (now - today) / 2)  # earlier today, even a minute after midnight
         store.restore({'accounts': {'a': {'rose_at': earlier, 'active_since': earlier - 3600}}})
         previous = dict(store.rows['a'], windows=[{'label': 'WEEK', 'used_percent': 10}], status='ok', fetched_at=earlier)
-        row = {'status': 'ok', 'fetched_at': now, 'windows': [{'label': 'WEEK', 'used_percent': 11}]}  # (the same day)
+        row = {'status': 'ok', 'fetched_at': now, 'windows': [{'label': 'WEEK', 'used_percent': 11}]}
         self.assertNotIn('first_today', {i['kind'] for i in news_of(previous, row)})  # it already worked today
 
     def test_a_one_off_plays_for_an_account_the_clock_does_not_cycle_through(self):

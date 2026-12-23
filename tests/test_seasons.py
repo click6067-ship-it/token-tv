@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however 
 import helpers  # noqa: E402
 from test_moments import Rig  # noqa: E402
 
-from token_tv import arcade, claude_moments, display, pet_moments, readout, seasons, sources, space, state  # noqa: E402
+from token_tv import arcade, claude_moments, display, pet_moments, readout, seasons, space  # noqa: E402
 from token_tv.display import STYLES, render_page  # noqa: E402
 from token_tv.moments import loop_end  # noqa: E402
 from token_tv.sample import D, H, snapshot  # noqa: E402
@@ -175,7 +175,7 @@ class OffSeasonTests(unittest.TestCase):
         drew = []
         with mock.patch.object(seasons, 'scenery', lambda *a: drew.append('scenery')), \
                 mock.patch.object(seasons, 'wear', lambda *a: drew.append('wear')):
-            for now in (helpers.day_start(datetime.date(2026, 10, 25)) - 1, local(2026, 11, 2, 0, 0, 0), local(2026, 12, 17),
+            for now in (local(2026, 10, 24, 23, 59, 59), local(2026, 11, 2, 0, 0, 0), local(2026, 12, 17),
                         local(2026, 12, 27), local(2027, 2, 5), local(2027, 2, 9), local(2027, 6, 1)):
                 self.renders(now)
             self.assertEqual(drew, [])
@@ -368,12 +368,6 @@ class SeasonOnTheClockTests(unittest.TestCase):
         days = [local(2026, 10, 24, 12, 1, 5), local(2026, 10, 25, 12, 1, 5), local(2026, 10, 26, 12, 1, 5),
                 local(2026, 11, 1, 12, 1, 5), local(2026, 11, 2, 12, 1, 5)]
         days = [t + (1 - int(t // 60) % 6) % 6 * 60 for t in days]  # the same minute of keeping still in any zone
-        # the readings judged at their own instant: by the computer's clock they went from a minute too new to fresh
-        # to OLD around days[0], and two pictures either side of one of those instants would differ
-        for module in (sources, state):
-            clock = mock.patch.object(module, 'time', Frozen(days[0]))
-            clock.start()
-            self.addCleanup(clock.stop)
         rig = Rig(self, at=days[0], windows={'claude': [('5H', 40, 3 * H)]}, season=True)
         shown, _ = rig.showing()
         self.assertEqual(count(Image.open(io.BytesIO(shown)), HAT_INK['halloween']), 0)

@@ -1,5 +1,5 @@
 """Test helpers: temporary folders that go away with their test, Arcade off season for a test on the computer's own
-clock, and instants that do not hang on that clock or its time zone."""
+clock, and where a local date starts in any time zone."""
 import os
 import tempfile
 import time
@@ -18,14 +18,6 @@ def off_season(test):
     patcher = mock.patch.object(seasons, 'season_on', lambda day: None)
     patcher.start()
     test.addCleanup(patcher.stop)
-
-
-def quiet_noon():
-    """An instant for a test that needs one but no particular one: noon on 2027-06-02 (a Wednesday, in no season) on
-    this computer's clock, in the zone it is in now. The computer's own time can be a minute after its clocks went back
-    across midnight, when a minute earlier was a later date. No zone in tzdata (2026f) changes its clocks within a day
-    of this noon."""
-    return time.mktime((2027, 6, 2, 12, 0, 0, 0, 0, -1))
 
 
 def day_start(day):
