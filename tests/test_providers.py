@@ -8,10 +8,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
-from token_tv import arcade, cli, display, events, sources, themes
+from token_tv import arcade, cli, display, events, seasons, sources, themes
 from token_tv.display import STYLES, render_page
 from token_tv.sample import D, H, snapshot
 from token_tv.web_assets import ASSETS
@@ -85,7 +86,8 @@ class UnknownServiceTests(unittest.TestCase):
         now = time.mktime((2026, 10, 28, 12, 0, 0, 0, 0, -1))  # noon: the stage dims at night, and the inks with it
         data = snapshot(now, [('new_a', 'NEW A', 'newprovider', [('5H', 12, H)])])
         data['accounts']['new_a']['active'] = active
-        return arcade.arcade_frames(data, now, egg=egg)
+        with mock.patch.object(seasons, 'season_at', lambda at=None: 'halloween'):  # its date's season: dressed, too
+            return arcade.arcade_frames(data, now, egg=egg)
 
     def test_a_plain_pet_stands_in(self):
         idle, working = self.frames(), self.frames(active=True)

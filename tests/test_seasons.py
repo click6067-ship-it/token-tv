@@ -232,6 +232,27 @@ class InSeasonTests(unittest.TestCase):
                     self.assertTrue(seen, (season, provider, row))
                     self.assertLessEqual(seen, inks, (season, provider, row))
 
+    def test_pets_sharing_the_loop_are_dressed_the_same_way(self):
+        """Two, three or four pets on the clock each get a half, a third or a quarter of the loop, and the props' rounds
+        go by the turn: there too only props are added, idle and at work."""
+        layouts = (PETS[0:2], PETS[2:4], (PETS[4], PETS[0]), PETS[0:3], PETS[2:5], PETS[0:4], PETS[1:5])
+        for season in SEASONS:
+            inks = palette(season)
+            for pets in layouts:
+                for active in (False, True):
+                    data = snapshot(self.NOW, [(f'{p}_a', 'A', p, WINDOWS[p]) for p in pets])
+                    for row in data['accounts'].values():
+                        row['active'] = active
+                    plain, dressed = frames(data, self.NOW, None), frames(data, self.NOW, season)
+                    self.assertEqual(len(plain), len(dressed))
+                    seen = set()
+                    for a, b in zip(plain, dressed):
+                        self.assertEqual(a.crop((0, 0, 240, 28)).tobytes(), b.crop((0, 0, 240, 28)).tobytes())
+                        self.assertEqual(a.crop((0, 170, 240, 240)).tobytes(), b.crop((0, 170, 240, 240)).tobytes())
+                        seen |= changed(stage(a), stage(b))
+                    self.assertTrue(seen, (season, pets, active))
+                    self.assertLessEqual(seen, inks, (season, pets, active))
+
     def test_clawds_body_under_its_hats_brim_is_its_own(self):
         """Clawd standing still: below the top two rows of its head every pixel of its own is where it was (the hat
         sits on top; at Seollal only the kite's line starts in its hand)."""
