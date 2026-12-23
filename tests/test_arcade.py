@@ -12,7 +12,7 @@ from token_tv.display import render_page
 from token_tv.sample import D, H, snapshot
 from token_tv.state import ACTIVE_SECONDS, MIN_FETCH_SECONDS, UsageStore
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-import helpers  # noqa: E402,F401  (Arcade off season, whatever the date)
+import helpers  # noqa: E402,F401  (no Arcade season on the computer's own date)
 
 def sample(now, working=()):
     data = snapshot(now, [

@@ -42,7 +42,7 @@ BY_DATE = mock.patch.object(seasons, 'season_on', helpers.SEASON_ON)
 
 
 def setUpModule():
-    """The other tests are drawn off season whatever the date (helpers.py); these go by the date, as TokenTV does."""
+    """The other tests draw no season on the computer's own date (helpers.py); these go by the date, as TokenTV does."""
     BY_DATE.start()
 
 
@@ -145,7 +145,7 @@ class SeasonDatesTests(unittest.TestCase):
 
     def test_a_season_starts_at_local_midnight_and_ends_at_the_last_second_of_its_last_date(self):
         for (y, m, d), name in (((2026, 10, 25), 'halloween'), ((2026, 12, 18), 'christmas'), ((2027, 2, 6), 'seollal')):
-            start = helpers.day_start(datetime.date(y, m, d))  # local midnight, where the date begins (helpers.py)
+            start = helpers.day_start(datetime.date(y, m, d))  # the date's first local time, 00:00 as a rule (helpers.py)
             self.assertIsNone(seasons.season_at(start - 1))
             self.assertEqual(seasons.season_at(start), name)
         for (y, m, d), name in (((2026, 11, 1), 'halloween'), ((2026, 12, 26), 'christmas'), ((2027, 2, 8), 'seollal')):
@@ -187,7 +187,7 @@ class OffSeasonTests(unittest.TestCase):
         drew = []
         with mock.patch.object(seasons, 'scenery', lambda *a: drew.append('scenery')), \
                 mock.patch.object(seasons, 'wear', lambda *a: drew.append('wear')):
-            for now in (local(2026, 10, 24, 23, 59, 59), local(2026, 11, 2, 0, 0, 0), local(2026, 12, 17),
+            for now in (helpers.day_start(datetime.date(2026, 10, 25)) - 1, local(2026, 11, 2, 0, 0, 0), local(2026, 12, 17),
                         local(2026, 12, 27), local(2027, 2, 5), local(2027, 2, 9), local(2027, 6, 1)):
                 self.renders(now)
             self.assertEqual(drew, [])

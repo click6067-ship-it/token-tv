@@ -14,7 +14,7 @@ from token_tv import arcade, lockbox
 from token_tv.sample import D, snapshot
 from token_tv.state import UsageStore
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-import helpers  # noqa: E402  (Arcade off season, whatever the date)
+import helpers  # noqa: E402  (no Arcade season on the computer's own date)
 
 
 def at(hour, minute=0, day=29):

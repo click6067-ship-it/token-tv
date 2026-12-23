@@ -11,7 +11,7 @@ from token_tv.display import render_page
 from token_tv.state import UsageStore
 from token_tv.usage import FormatChanged, normalize_claude, normalize_codex, normalize_codexbar, normalize_grok
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-import helpers  # noqa: E402  (Arcade off season, whatever the date)
+import helpers  # noqa: E402  (no Arcade season on the computer's own date)
 from test_moments import FrozenTime  # noqa: E402
 
 PROFILE = {'account': {'email': 'user@example.com'}}

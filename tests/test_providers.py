@@ -8,16 +8,15 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from PIL import Image
 
-from token_tv import arcade, cli, display, events, seasons, sources, themes
+from token_tv import arcade, cli, display, events, sources, themes
 from token_tv.display import STYLES, render_page
 from token_tv.sample import D, H, snapshot
 from token_tv.web_assets import ASSETS
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-import helpers  # noqa: E402,F401  (Arcade off season, whatever the date)
+import helpers  # noqa: E402,F401  (no Arcade season on the computer's own date)
 
 ROOT = Path(display.__file__).resolve().parent
 DOCS = ROOT.parent / 'docs' / 'adding-a-provider.md'
@@ -86,8 +85,7 @@ class UnknownServiceTests(unittest.TestCase):
         now = time.mktime((2026, 10, 28, 12, 0, 0, 0, 0, -1))  # noon: the stage dims at night, and the inks with it
         data = snapshot(now, [('new_a', 'NEW A', 'newprovider', [('5H', 12, H)])])
         data['accounts']['new_a']['active'] = active
-        with mock.patch.object(seasons, 'season_at', lambda at=None: 'halloween'):  # its date's season: dressed, too
-            return arcade.arcade_frames(data, now, egg=egg)
+        return arcade.arcade_frames(data, now, egg=egg)
 
     def test_a_plain_pet_stands_in(self):
         idle, working = self.frames(), self.frames(active=True)
