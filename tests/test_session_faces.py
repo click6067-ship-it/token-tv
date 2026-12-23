@@ -8,11 +8,11 @@ from unittest import mock
 from PIL import Image
 
 from helpers import screen_times, temp_dir
-from token_tv import cli
+from token_tv import cli, session_faces
 from token_tv.arcade import gif_delays
 from token_tv.display import render_page
 from token_tv.sample import snapshot
-from token_tv.session_faces import GIF_LIMIT, SESSION_STYLES, render_session, session_loop
+from token_tv.session_faces import GIF_LIMIT, LONGEST_FRAME_MS, SESSION_STYLES, render_session, session_loop
 from token_tv.sessions import Session, Task
 
 NOW = 1_800_000_000.0
@@ -100,6 +100,15 @@ class RenderSessionTests(unittest.TestCase):
             text, font = _say('Ωmega', _text(30))
         self.assertEqual(getattr(font, 'path', None), bundled)
 
+    def test_a_stopped_session_with_every_task_checked_does_not_say_done(self):
+        checked = [('First step', 'completed'), ('Second step', 'completed')]
+        for style in SESSION_STYLES:
+            with self.subTest(style), mock.patch.object(session_faces.Canvas, 'text', autospec=True,
+                                                        side_effect=session_faces.Canvas.text) as said:
+                image = render_session(session('stopped', tasks=checked), style, 1, 1, NOW)
+                self.assertGreater(red_band(image), 0)
+                self.assertNotIn('DONE', [call.args[2] for call in said.call_args_list])
+
     def test_unknown_style(self):
         with self.assertRaises(ValueError):
             render_session(session('working'), 'grid', 1, 1, NOW)
@@ -125,9 +134,10 @@ class SessionLoopTests(unittest.TestCase):
         for style in ('digital', 'arcade'):
             face = render_page(snapshot(NOW), style=style)
             with self.subTest(style):
-                out = session_loop(face, sessions, 'list', NOW)
+                out = session_loop(face, sessions, 'list', NOW, longest=LONGEST_FRAME_MS)
                 self.assertLessEqual(max(gif_delays(out)), 500)
                 self.assertEqual(screen_times(out)[-3:], [10000, 6000, 6000])
+                self.assertEqual(gif_delays(session_loop(face, sessions, 'list', NOW))[-3:], [10000, 6000, 6000])
 
     def test_arcade_face_plus_three_sessions_fits(self):
         face = render_page(snapshot(NOW), style='arcade')
