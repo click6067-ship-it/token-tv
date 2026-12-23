@@ -62,9 +62,10 @@ class Readings:
     def read(self, at, **windows):
         self.now = at
         self.rows.update(windows)
-        # The store's own clock reads `at` too: by the computer's, every reading here is OLD, and its SLOW lapses, from
-        # HORIZON after T0 (2027-01-15 08:30 UTC) on.
-        with mock.patch.object(state, 'time', SyntheticWall(at)):
+        # The store's own clock goes with the readings: by the computer's, every reading here is OLD, and its SLOW
+        # lapses, from HORIZON after T0 (2027-01-15 08:30 UTC) on. Every other minute's reading comes in five minutes
+        # late, so a pace counted by the store's clock and not by the readings' own times shows.
+        with mock.patch.object(state, 'time', SyntheticWall(at + 300 * (int(at) // 60 % 2))):
             self.store.refresh()
             return {key: row['slow'] for key, row in self.store.snapshot()['accounts'].items()}
 
