@@ -239,7 +239,9 @@ class FaceTests(unittest.TestCase):
 
     def test_the_same_readings_draw_the_same_picture(self):
         snap = data(('claude_a', 'CLAUDE A', 'claude', [('5H', 40, 2 * H), ('WEEK', 40, 3 * D)], {'today': .3}))
-        self.assertEqual(render_page(snap, style='survival'), render_page(snap, style='survival'))
+        # both at the readings' own instant: a reset a day or more off is drawn with its weekday, a nearer one without
+        with mock.patch('token_tv.readout.time.time', return_value=NOW):
+            self.assertEqual(render_page(snap, style='survival'), render_page(snap, style='survival'))
         snap['accounts']['claude_a']['windows'][0]['used_percent'] = 45
         self.assertNotEqual(face(snap).tobytes(), face(data(('claude_a', 'CLAUDE A', 'claude',
                                                              [('5H', 40, 2 * H), ('WEEK', 40, 3 * D)], {'today': .3}))).tobytes())

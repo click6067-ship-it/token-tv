@@ -13,6 +13,8 @@ from PIL import Image
 from token_tv import arcade, readout, seasons
 from token_tv import claude_moments as cm
 from token_tv.sample import D, H, snapshot
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402,F401  (Arcade off season, whatever the date)
 
 ROOT = Path(__file__).resolve().parent.parent
 NOW = 1793509260  # a fixed instant for the drawings (the page's own)

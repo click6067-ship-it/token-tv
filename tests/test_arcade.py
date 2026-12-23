@@ -1,6 +1,8 @@
 import io
+import sys
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image, ImageChops, ImageDraw
@@ -9,6 +11,8 @@ from token_tv import arcade
 from token_tv.display import render_page
 from token_tv.sample import D, H, snapshot
 from token_tv.state import ACTIVE_SECONDS, MIN_FETCH_SECONDS, UsageStore
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402,F401  (Arcade off season, whatever the date)
 
 def sample(now, working=()):
     data = snapshot(now, [
@@ -176,6 +180,10 @@ class EventTests(unittest.TestCase):
 
     def test_event_scenes_render_for_every_service_and_only_for_their_account(self):
         now = time.time()
+        # render_page reads the clock: every picture at `now`, or one drawn a moment later can fall past 11 pm (dimmed)
+        frozen = patch('token_tv.arcade.time.time', return_value=now)
+        frozen.start()
+        self.addCleanup(frozen.stop)
         for provider, label in (('claude', 'WEEK'), ('codex', 'WEEK'), ('grok', 'BUDGET'), ('copilot', 'MONTH')):
             data = snapshot(now, [(f'{provider}_a', provider.upper() + ' A', provider, [(label, 100, None)])])
             usual = render_page(data, style='arcade')

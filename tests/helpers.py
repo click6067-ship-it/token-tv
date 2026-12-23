@@ -1,8 +1,17 @@
-"""Test helpers: temporary folders that go away with their test."""
+"""Test helpers: temporary folders that go away with their test, and Arcade off season whatever the date."""
 import os
 import tempfile
 from pathlib import Path
 from unittest import mock
+
+from token_tv import seasons
+
+# Arcade dresses for the season of the computer's own date (token_tv/seasons.py), and a season's props move: snow or
+# bats cross a still stage, and a loop of a few held pictures becomes one of up to sixty. So the tests draw Arcade off
+# season whatever the day they run on: once this module is loaded, no date is in a season. test_seasons.py goes by the
+# date again (SEASON_ON); a test that wants a season puts it on (seasons.season_at).
+SEASON_ON = seasons.season_on
+seasons.season_on = lambda day: None
 
 
 def temp_dir(test):

@@ -16,9 +16,10 @@ from unittest import mock
 from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402
 from test_moments import Rig  # noqa: E402
 
-from token_tv import arcade, claude_moments, display, pet_moments, readout, seasons  # noqa: E402
+from token_tv import arcade, claude_moments, display, pet_moments, readout, seasons, sources, space, state  # noqa: E402
 from token_tv.display import STYLES, render_page  # noqa: E402
 from token_tv.moments import loop_end  # noqa: E402
 from token_tv.sample import D, H, snapshot  # noqa: E402
@@ -35,6 +36,18 @@ LUNAR_NEW_YEAR = {2026: (2, 17), 2027: (2, 7), 2028: (1, 27), 2029: (2, 13), 203
 HAT_INK = {'halloween': seasons.WITCH_INK['K'], 'christmas': seasons.SANTA_INK['R'], 'seollal': seasons.CAP_INK['Y']}
 SEASONS = ('halloween', 'christmas', 'seollal')
 SENTINEL = (1, 2, 3)
+
+
+BY_DATE = mock.patch.object(seasons, 'season_on', helpers.SEASON_ON)
+
+
+def setUpModule():
+    """The other tests are drawn off season whatever the date (helpers.py); these go by the date, as TokenTV does."""
+    BY_DATE.start()
+
+
+def tearDownModule():
+    BY_DATE.stop()
 
 
 def local(y, m, d, hh=14, mm=1, ss=0):
@@ -307,13 +320,17 @@ class InSeasonTests(unittest.TestCase):
 
     def test_other_faces_wear_nothing(self):
         data = snapshot(self.NOW)
-        with mock.patch.object(display, 'time', Frozen(self.NOW)), mock.patch.object(readout, 'time', Frozen(self.NOW)):
+        # every face at the one instant: Space, for one, picks its scenery by the half hour
+        with mock.patch.object(display, 'time', Frozen(self.NOW)), \
+                mock.patch.object(readout, 'time', Frozen(self.NOW)), mock.patch.object(space, 'time', Frozen(self.NOW)):
             for style in STYLES:
                 if style == 'arcade':
                     continue
                 with mock.patch.object(seasons, 'season_at', lambda at=None: 'christmas'):
                     dressed = render_page(data, style=style)
-                self.assertEqual(dressed, render_page(data, style=style), style)
+                with mock.patch.object(seasons, 'season_at', lambda at=None: None):  # off season, even on a date in one
+                    plain = render_page(data, style=style)
+                self.assertEqual(dressed, plain, style)
 
     def test_a_seasons_gif_still_fits_on_the_clock(self):
         for season in SEASONS:
@@ -340,6 +357,12 @@ class SeasonOnTheClockTests(unittest.TestCase):
         days = [local(2026, 10, 24, 12, 1, 5), local(2026, 10, 25, 12, 1, 5), local(2026, 10, 26, 12, 1, 5),
                 local(2026, 11, 1, 12, 1, 5), local(2026, 11, 2, 12, 1, 5)]
         days = [t + (1 - int(t // 60) % 6) % 6 * 60 for t in days]  # the same minute of keeping still in any zone
+        # the readings judged at their own instant: by the computer's clock they went from a minute too new to fresh
+        # to OLD around days[0], and two pictures either side of one of those instants would differ
+        for module in (sources, state):
+            clock = mock.patch.object(module, 'time', Frozen(days[0]))
+            clock.start()
+            self.addCleanup(clock.stop)
         rig = Rig(self, at=days[0], windows={'claude': [('5H', 40, 3 * H)]})
         shown, _ = rig.showing()
         self.assertEqual(count(Image.open(io.BytesIO(shown)), HAT_INK['halloween']), 0)

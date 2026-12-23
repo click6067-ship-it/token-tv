@@ -3,6 +3,7 @@ from a user whose clock went dark; and a service no face knows yet still gets a 
 import io
 import json
 import re
+import sys
 import tempfile
 import time
 import unittest
@@ -14,6 +15,8 @@ from token_tv import arcade, cli, display, events, sources, themes
 from token_tv.display import STYLES, render_page
 from token_tv.sample import D, H, snapshot
 from token_tv.web_assets import ASSETS
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402,F401  (Arcade off season, whatever the date)
 
 ROOT = Path(display.__file__).resolve().parent
 DOCS = ROOT.parent / 'docs' / 'adding-a-provider.md'

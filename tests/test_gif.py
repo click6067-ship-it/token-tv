@@ -1,10 +1,11 @@
 import io
 import time
 import unittest
+from unittest import mock
 
 from PIL import Image, ImageDraw
 
-from token_tv import arcade, gif
+from token_tv import arcade, gif, seasons
 from token_tv.sample import H, snapshot
 
 
@@ -20,7 +21,9 @@ def timeline(data, step):
 class GifTests(unittest.TestCase):
     def test_the_clock_gets_the_same_pixels_in_fewer_bytes(self):
         now = time.mktime((2026, 10, 28, 12, 0, 0, 0, 0, -1))
-        frames = arcade.arcade_frames(snapshot(now, [('a', 'A', 'codex', [('WEEK', 47, 3 * 86400)])]), now)
+        # a busy loop, every picture moving: Halloween's, on by hand (the tests draw Arcade off season: helpers.py)
+        with mock.patch.object(seasons, 'season_at', lambda at=None: 'halloween'):
+            frames = arcade.arcade_frames(snapshot(now, [('a', 'A', 'codex', [('WEEK', 47, 3 * 86400)])]), now)
         indexed = gif.indexed(frames, 'Arcade')
         data = gif.encode(indexed, [70] * len(indexed))
         self.assertEqual(timeline(data, 70), [f.convert('RGB').tobytes() for f in indexed])

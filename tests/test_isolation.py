@@ -1,13 +1,17 @@
 """One account's trouble stays that account's: the others still update, draw and reach the clock."""
 import json
+import sys
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from token_tv import sources
 from token_tv.display import render_page
 from token_tv.state import UsageStore
 from token_tv.usage import FormatChanged, normalize_claude, normalize_codex, normalize_codexbar, normalize_grok
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402,F401  (Arcade off season, whatever the date)
 
 PROFILE = {'account': {'email': 'user@example.com'}}
 CLAUDE = {'key': 'claude_a', 'alias': 'CLAUDE A', 'provider': 'claude', 'email': 'user@example.com', 'source_home': '/unused'}

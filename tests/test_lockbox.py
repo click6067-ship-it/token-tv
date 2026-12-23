@@ -1,16 +1,20 @@
 import base64
 import io
 import json
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
 from token_tv import arcade, lockbox
 from token_tv.sample import D, snapshot
 from token_tv.state import UsageStore
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402,F401  (Arcade off season, whatever the date)
 
 
 def at(hour, minute=0, day=29):
@@ -214,8 +218,10 @@ class LockboxTests(unittest.TestCase):
         import sys
         sys.path.insert(0, str(sys_path))
         from test_security import ask
-        status, shown = ask(handler, f'/collection/{check}.gif')
-        status, saved = ask(handler, f'/collection/{check}.gif?save=1')
+        # each request draws the scene anew: both at one instant, or the second can fall past 11 pm (dimmed)
+        with mock.patch('token_tv.arcade.time.time', return_value=time.time()):
+            status, shown = ask(handler, f'/collection/{check}.gif')
+            status, saved = ask(handler, f'/collection/{check}.gif?save=1')
         self.assertEqual(status, 200)
         picture = Image.open(bytes_io.BytesIO(saved))
         stage = live.STAGE[3] - live.STAGE[1]
@@ -672,7 +678,7 @@ class FifthAccountTests(unittest.TestCase):
         earlier = now - min(60, (now - today) / 2)  # earlier today, even a minute after midnight
         store.restore({'accounts': {'a': {'rose_at': earlier, 'active_since': earlier - 3600}}})
         previous = dict(store.rows['a'], windows=[{'label': 'WEEK', 'used_percent': 10}], status='ok', fetched_at=earlier)
-        row = {'status': 'ok', 'fetched_at': time.time(), 'windows': [{'label': 'WEEK', 'used_percent': 11}]}
+        row = {'status': 'ok', 'fetched_at': now, 'windows': [{'label': 'WEEK', 'used_percent': 11}]}  # (the same day)
         self.assertNotIn('first_today', {i['kind'] for i in news_of(previous, row)})  # it already worked today
 
     def test_a_one_off_plays_for_an_account_the_clock_does_not_cycle_through(self):

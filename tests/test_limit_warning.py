@@ -62,8 +62,11 @@ class Readings:
     def read(self, at, **windows):
         self.now = at
         self.rows.update(windows)
-        self.store.refresh()
-        return {key: row['slow'] for key, row in self.store.snapshot()['accounts'].items()}
+        # The store's own clock reads `at` too: by the computer's, every reading here is OLD, and its SLOW lapses, from
+        # HORIZON after T0 (2027-01-15 08:30 UTC) on.
+        with mock.patch.object(state, 'time', SyntheticWall(at)):
+            self.store.refresh()
+            return {key: row['slow'] for key, row in self.store.snapshot()['accounts'].items()}
 
 
 class CachedReadings:

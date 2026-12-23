@@ -16,6 +16,7 @@ from token_tv.state import UsageStore
 from token_tv.display import render_page, pages, overview_rows, primary_window
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
 from helpers import own_tmp, temp_dir
+from test_moments import FrozenTime  # noqa: E402
 
 
 class LiveTests(unittest.TestCase):
@@ -72,6 +73,9 @@ class LiveTests(unittest.TestCase):
         def fetch(account):
             calls.append(account["key"])
             return copy.deepcopy(replies[account["key"]])
+        clock = patch('token_tv.state.time', FrozenTime(100))  # the store judges the readings at their own time
+        clock.start()
+        self.addCleanup(clock.stop)
         store = UsageStore(accounts, fetch=fetch)
         store.refresh()
         one = store.snapshot()

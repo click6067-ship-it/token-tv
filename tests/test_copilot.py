@@ -1,5 +1,6 @@
 import io
 import json
+import sys
 import tempfile
 import time
 import unittest
@@ -13,6 +14,8 @@ from token_tv.sample import D, snapshot
 from token_tv.sources import load_config
 from token_tv.usage import normalize_codexbar
 from token_tv.web_assets import ASSETS
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402,F401  (Arcade off season, whatever the date)
 
 # Shape of `codexbar usage --provider copilot --format json` (sample values, no real account).
 ENTRY = {'provider': 'copilot', 'usage': {'primary': {'usedPercent': 38.0}, 'secondary': {'usedPercent': 12.5},
