@@ -241,7 +241,7 @@ class FaceTests(unittest.TestCase):
         snap = data(('claude_a', 'CLAUDE A', 'claude', [('5H', 40, 2 * H), ('WEEK', 40, 3 * D)], {'today': .3}))
         # two different minutes, both a day or more before the week's reset and less than one before the 5-hour one's
         drawn = []
-        for now in (NOW, NOW + 60):
+        for now in (NOW + .25, NOW + 61.75):  # fractions, as time.time() gives
             with mock.patch('token_tv.readout.time.time', return_value=now):
                 drawn.append(render_page(snap, style='survival'))
         self.assertEqual(*drawn)
