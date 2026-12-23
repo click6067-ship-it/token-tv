@@ -14,7 +14,7 @@ from token_tv import arcade, lockbox
 from token_tv.sample import D, snapshot
 from token_tv.state import UsageStore
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-import helpers  # noqa: E402  (no Arcade season on the computer's own date)
+import helpers  # noqa: E402
 
 
 def at(hour, minute=0, day=29):
@@ -201,6 +201,7 @@ class LockboxTests(unittest.TestCase):
             server.shutdown()
 
     def test_a_found_scene_saves_as_a_gif_with_the_mark_and_a_locked_one_gives_nothing(self):
+        helpers.off_season(self)
         import io as bytes_io
         import threading
         from PIL import Image
@@ -361,6 +362,7 @@ class FactTests(unittest.TestCase):
 
 class ReviewFixTests(unittest.TestCase):
     def test_a_badge_leaves_the_reset_countdown_alone(self):
+        helpers.off_season(self)
         now = time.time()
         data = snapshot(now, [('codex_a', 'CODEX A', 'codex', [('WEEK', 50, 3 * D)])])
         stage = tuple(Image.new('RGB', (120, 71)) for _ in range(2))
@@ -371,6 +373,7 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(plain.tobytes(), boxed.tobytes())
 
     def test_unique_and_legend_open_with_a_whole_screen_cut_in_and_rare_without(self):
+        helpers.off_season(self)
         now = time.time()
         data = snapshot(now, [('codex_a', 'CODEX A', 'codex', [('WEEK', 50, 3 * D)])])
         stage = tuple(Image.new('RGB', (120, 71)) for _ in range(2))
@@ -712,6 +715,7 @@ class UnknownReadingTests(unittest.TestCase):
 
 class TierTests(unittest.TestCase):
     def test_each_tier_marks_the_header_and_a_legend_runs_a_rainbow(self):
+        helpers.off_season(self)
         now = time.time()
         data = snapshot(now, [('codex_a', 'CODEX A', 'codex', [('WEEK', 50, 3 * D)])])
         stage = tuple(Image.new('RGB', (120, 71), (20, 20, 20)) for _ in range(3))

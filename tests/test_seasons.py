@@ -38,18 +38,6 @@ SEASONS = ('halloween', 'christmas', 'seollal')
 SENTINEL = (1, 2, 3)
 
 
-BY_DATE = mock.patch.object(seasons, 'season_on', helpers.SEASON_ON)
-
-
-def setUpModule():
-    """The other tests draw no season on the computer's own date (helpers.py); these go by the date, as TokenTV does."""
-    BY_DATE.start()
-
-
-def tearDownModule():
-    BY_DATE.stop()
-
-
 def local(y, m, d, hh=14, mm=1, ss=0):
     """That moment on this computer's own clock."""
     return time.mktime((y, m, d, hh, mm, ss, 0, 0, -1))
@@ -386,7 +374,7 @@ class SeasonOnTheClockTests(unittest.TestCase):
             clock = mock.patch.object(module, 'time', Frozen(days[0]))
             clock.start()
             self.addCleanup(clock.stop)
-        rig = Rig(self, at=days[0], windows={'claude': [('5H', 40, 3 * H)]})
+        rig = Rig(self, at=days[0], windows={'claude': [('5H', 40, 3 * H)]}, season=True)
         shown, _ = rig.showing()
         self.assertEqual(count(Image.open(io.BytesIO(shown)), HAT_INK['halloween']), 0)
         polls = 1

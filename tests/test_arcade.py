@@ -12,7 +12,7 @@ from token_tv.display import render_page
 from token_tv.sample import D, H, snapshot
 from token_tv.state import ACTIVE_SECONDS, MIN_FETCH_SECONDS, UsageStore
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-import helpers  # noqa: E402,F401  (no Arcade season on the computer's own date)
+import helpers  # noqa: E402
 
 def sample(now, working=()):
     data = snapshot(now, [
@@ -75,6 +75,9 @@ class WorkingTests(unittest.TestCase):
 
 
 class ArcadeFaceTests(unittest.TestCase):
+    def setUp(self):
+        helpers.off_season(self)  # they draw at the computer's own time
+
     def test_animated_faces_fit_the_clock_and_equal_readings_give_equal_bytes(self):
         now = time.time()
         for style, render in (('arcade', arcade.render_arcade),):
@@ -179,6 +182,7 @@ class EventTests(unittest.TestCase):
         self.assertGreaterEqual(row['event_at'], first)
 
     def test_event_scenes_render_for_every_service_and_only_for_their_account(self):
+        helpers.off_season(self)
         now = time.time()
         # render_page reads the clock: every picture at `now`, or one drawn a moment later can fall past 11 pm (dimmed)
         frozen = patch('token_tv.arcade.time.time', return_value=now)
@@ -195,6 +199,7 @@ class EventTests(unittest.TestCase):
 
 
     def test_spending_a_saved_reset_is_a_reset_and_the_ticket_shows_in_the_header(self):
+        helpers.off_season(self)
         from token_tv.usage import reset_credits
         reply_with = lambda count: {'rateLimitResetCredits': {'availableCount': count, 'credits': [
             {'status': 'available', 'expiresAt': 2_000_000_000}, {'status': 'used', 'expiresAt': 1_900_000_000}]}}

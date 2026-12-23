@@ -1,6 +1,5 @@
-"""Test helpers: temporary folders that go away with their test, no Arcade season on the computer's own date, and
-instants that do not hang on the computer's clock or its time zone."""
-import datetime
+"""Test helpers: temporary folders that go away with their test, Arcade off season for a test on the computer's own
+clock, and instants that do not hang on that clock or its time zone."""
 import os
 import tempfile
 import time
@@ -9,23 +8,16 @@ from unittest import mock
 
 from token_tv import seasons
 
-# Arcade dresses for the season of the date it draws (token_tv/seasons.py), and a season's props move: snow or bats
-# cross a still stage, and a loop of a few held pictures becomes one of up to sixty. A test drawing at the computer's
-# own time would draw one way on some days and another way on others. So once this module is loaded, a date within a
-# day of the computer's own is in no season (a test on the clock can draw a little before or after it), and any other
-# date keeps its own, as in TokenTV: a test that pins its instant (noon on 2026-10-28, say) draws in that instant's
-# season unless it runs within a day of it. test_seasons.py goes by the date again (SEASON_ON); a test that wants a
-# season puts it on (seasons.season_at).
-SEASON_ON = seasons.season_on
-CLOCK = time.time  # the computer's clock itself, whatever a test patches time.time with
 
-
-def season_on(day):
-    """None within a day of the computer's own date; the season of any other `day` (a datetime.date) as ever."""
-    return None if abs((day - datetime.date.fromtimestamp(CLOCK())).days) <= 1 else SEASON_ON(day)
-
-
-seasons.season_on = season_on
+def off_season(test):
+    """Arcade in no season, whatever the date, until `test` ends: for a test that draws at the computer's own time.
+    Arcade dresses for the season of the date it draws (token_tv/seasons.py), and a season's props move: snow or bats
+    cross a still stage, and a loop of a few held pictures becomes one of up to sixty. Such a test would draw one way on
+    some days and another way on others. A test that draws at a fixed instant needs none of this: its date's season, or
+    none, is the same whenever it runs."""
+    patcher = mock.patch.object(seasons, 'season_on', lambda day: None)
+    patcher.start()
+    test.addCleanup(patcher.stop)
 
 
 def quiet_noon():

@@ -11,7 +11,7 @@ from token_tv.display import render_page
 from token_tv.state import UsageStore
 from token_tv.usage import FormatChanged, normalize_claude, normalize_codex, normalize_codexbar, normalize_grok
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-import helpers  # noqa: E402  (no Arcade season on the computer's own date)
+import helpers  # noqa: E402
 from test_moments import FrozenTime  # noqa: E402
 
 PROFILE = {'account': {'email': 'user@example.com'}}
@@ -30,6 +30,7 @@ class IsolationTests(unittest.TestCase):
         return self.store.snapshot()
 
     def setUp(self):
+        helpers.off_season(self)  # the pictures are drawn at the computer's own time
         self.store = UsageStore([dict(CLAUDE), dict(CODEX)])
         first = self.read_both({'return_value': (PROFILE, {'five_hour': {'utilization': 20}})}, codex(40))
         self.assertEqual((first['accounts']['claude_a']['session_percent'], first['accounts']['codex_a']['session_percent']),
