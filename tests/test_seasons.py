@@ -145,11 +145,13 @@ class SeasonDatesTests(unittest.TestCase):
 
     def test_a_season_starts_at_local_midnight_and_ends_at_the_last_second_of_its_last_date(self):
         for (y, m, d), name in (((2026, 10, 25), 'halloween'), ((2026, 12, 18), 'christmas'), ((2027, 2, 6), 'seollal')):
-            self.assertIsNone(seasons.season_at(local(y, m, d, 0, 0, 0) - 1))
-            self.assertEqual(seasons.season_at(local(y, m, d, 0, 0, 0)), name)
+            start = helpers.day_start(datetime.date(y, m, d))  # local midnight, where the date begins (helpers.py)
+            self.assertIsNone(seasons.season_at(start - 1))
+            self.assertEqual(seasons.season_at(start), name)
         for (y, m, d), name in (((2026, 11, 1), 'halloween'), ((2026, 12, 26), 'christmas'), ((2027, 2, 8), 'seollal')):
-            self.assertEqual(seasons.season_at(local(y, m, d, 23, 59, 59)), name)
-            self.assertIsNone(seasons.season_at(local(y, m, d, 23, 59, 59) + 1))
+            end = helpers.day_start(datetime.date(y, m, d) + datetime.timedelta(1)) - 1
+            self.assertEqual(seasons.season_at(end), name)
+            self.assertIsNone(seasons.season_at(end + 1))
 
     @unittest.skipUnless(hasattr(time, 'tzset'), 'needs a settable time zone')
     def test_the_date_is_this_computers_own_not_utcs(self):

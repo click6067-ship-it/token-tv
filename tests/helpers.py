@@ -1,6 +1,8 @@
-"""Test helpers: temporary folders that go away with their test, and Arcade off season whatever the date."""
+"""Test helpers: temporary folders that go away with their test, Arcade off season whatever the date, and instants
+that do not hang on the computer's clock or its time zone."""
 import os
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -12,6 +14,28 @@ from token_tv import seasons
 # date again (SEASON_ON); a test that wants a season puts it on (seasons.season_at).
 SEASON_ON = seasons.season_on
 seasons.season_on = lambda day: None
+
+
+def quiet_noon():
+    """An instant for a test that needs one but no particular one: noon on 2027-06-02 (a Wednesday, in no season) on
+    this computer's clock, in the zone it is in now. The computer's own time can be anywhere: a minute after its clocks
+    went back across midnight (a minute earlier, a later date), or, never set, in 1970's first second (int() of it, 0).
+    No zone in tzdata (2026f) changes its clocks within a day of this noon."""
+    return time.mktime((2027, 6, 2, 12, 0, 0, 0, 0, -1))
+
+
+def day_start(day):
+    """The second where this computer's date turns to `day` (a datetime.date), its local midnight as a rule: mktime
+    asked for 00:00 can miss it. Where the clocks go back to midnight (the Azores, 2026-10-25) 00:00 comes twice and
+    mktime can give the second, an hour into the date; where they go forward at midnight 00:00 never comes and the date
+    begins at 01:00. A date that begins twice (the clocks going back across midnight, as St. John's did each fall to
+    2010; no zone in tzdata 2026f in 2026 or 2027) gives one of its two beginnings."""
+    lo = int(time.mktime(day.timetuple()[:3] + (12, 0, 0, 0, 0, -1)))
+    lo, hi = lo - 2 * 86400, lo  # two days before noon that day, and its noon
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if time.localtime(mid)[:3] >= day.timetuple()[:3] else (mid, hi)
+    return hi
 
 
 def temp_dir(test):

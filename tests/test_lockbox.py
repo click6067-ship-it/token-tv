@@ -14,7 +14,7 @@ from token_tv import arcade, lockbox
 from token_tv.sample import D, snapshot
 from token_tv.state import UsageStore
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-import helpers  # noqa: E402,F401  (Arcade off season, whatever the date)
+import helpers  # noqa: E402  (Arcade off season, whatever the date)
 
 
 def at(hour, minute=0, day=29):
@@ -673,9 +673,8 @@ class FifthAccountTests(unittest.TestCase):
     def test_a_restart_remembers_when_each_account_last_worked(self):
         from token_tv.state import news_of
         store = UsageStore([{'key': 'a', 'alias': 'A', 'provider': 'codex'}], fetch=lambda _: None)
-        now = time.time()
-        today = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
-        earlier = now - min(60, (now - today) / 2)  # earlier today, even a minute after midnight
+        now = helpers.quiet_noon()  # on the computer's own clock a minute earlier can be another date (helpers.py)
+        earlier = now - 60  # earlier the same day
         store.restore({'accounts': {'a': {'rose_at': earlier, 'active_since': earlier - 3600}}})
         previous = dict(store.rows['a'], windows=[{'label': 'WEEK', 'used_percent': 10}], status='ok', fetched_at=earlier)
         row = {'status': 'ok', 'fetched_at': now, 'windows': [{'label': 'WEEK', 'used_percent': 11}]}  # (the same day)
