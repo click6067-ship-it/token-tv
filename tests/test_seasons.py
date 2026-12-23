@@ -100,7 +100,7 @@ class Frozen:
 
 class SeasonDatesTests(unittest.TestCase):
     def test_halloween_and_christmas_take_in_every_date_through_their_last_in_any_year(self):
-        for year in (2026, 2027, 2031):
+        for year in (2026, 2027, 2028, 2031):  # (2028: a leap year)
             for name, (first, last) in (('halloween', ((10, 25), (11, 1))), ('christmas', ((12, 18), (12, 26)))):
                 day = datetime.date(year, *first)
                 self.assertIsNone(seasons.season_on(day - datetime.timedelta(days=1)))

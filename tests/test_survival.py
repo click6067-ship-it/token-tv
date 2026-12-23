@@ -18,7 +18,7 @@ from urllib.request import Request, urlopen
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-from helpers import temp_dir  # noqa: E402
+from helpers import quiet_noon, temp_dir  # noqa: E402
 from test_moments import Rig  # noqa: E402
 
 from token_tv import readout, survival  # noqa: E402
@@ -260,7 +260,8 @@ class ClockTests(unittest.TestCase):
 
     def test_on_the_clock_it_changes_with_the_readings_only(self):
         # (Codex: read every minute, as a Claude account is not; on `wall`, as the readings change: Rig.write)
-        rig = Rig(self, providers=('codex',), wall=True)
+        # (at noon: where the clocks go back across midnight the date goes back too, and today's use with it)
+        rig = Rig(self, providers=('codex',), wall=True, at=quiet_noon())
         arcade, began = rig.showing()
         self.pick(rig, 'survival')
         due = rig.end_of_loop()

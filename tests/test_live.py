@@ -73,7 +73,8 @@ class LiveTests(unittest.TestCase):
         def fetch(account):
             calls.append(account["key"])
             return copy.deepcopy(replies[account["key"]])
-        clock = patch('token_tv.state.time', FrozenTime(100))  # the store judges the readings at their own time
+        now = FrozenTime(100)  # the store judges the readings at their own time
+        clock = patch('token_tv.state.time', now)
         clock.start()
         self.addCleanup(clock.stop)
         store = UsageStore(accounts, fetch=fetch)
@@ -85,6 +86,7 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(one["accounts"]["a"]["windows"][0]["used_percent"], 31)
         self.assertEqual(one["accounts"]["b"]["windows"], [])
         replies["a"].update(status="error", windows=[], fetched_at=200)
+        now.at = 200
         store.refresh()
         row = store.snapshot()["accounts"]["a"]
         self.assertEqual(row["status"], "stale")
