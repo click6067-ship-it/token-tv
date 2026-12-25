@@ -125,7 +125,7 @@ class PhotoDisplay:
                 del self.held[slot]
         return self.sizes
 
-    def put(self, name, image, digest):
+    def put(self, name, image, digest, wanted=None):
         """Get a picture onto the clock without changing what it shows; returns the file that has it and receipts
         for what was sent. An animated face never goes to an enabled GIF: it goes to another slot, so a send cut
         short is never what the clock is playing.
@@ -133,14 +133,20 @@ class PhotoDisplay:
         The clock plays and answers on one core, so every request holds the animation. Its list is therefore read
         before a send only when older than LIST_SECONDS or after anything failed, and after every send to check it
         arrived whole; between, the sizes and free space follow our own sends. A slot the owner turns on by hand in
-        between is not seen until then (docs/hardware-compatibility.md)."""
+        between is not seen until then (docs/hardware-compatibility.md).
+
+        `wanted()`, when given, is asked right before the picture is sent, after any list read for it, and before one
+        on the clock already is used again: None, and nothing sent, when it says no."""
+        refused = lambda: wanted is not None and not wanted()  # noqa: E731
         if name not in self.SLOTS:
+            if refused():
+                return None
             return name, [dict(self.upload(name, image), sha256=digest)]
         if self.sizes is None or time.monotonic() - self.listed_at > LIST_SECONDS:
             self.listed()
         slot = next((s for s, held in self.held.items() if held[0] == digest), None)
         if slot is not None:
-            return slot, []
+            return None if refused() else (slot, [])
         ours = [s for s in self.SLOTS if s in self.enabled]
         for extra in ours[1:]:  # more than one of ours on, after a lost answer: keep one, so another is free to write
             self.toggle("photo", "name", extra, False)
@@ -153,9 +159,11 @@ class PhotoDisplay:
         if not fits:  # never the one playing: that is what can leave a clock frozen on a broken file
             if time.monotonic() - self.listed_at > 1:
                 self.listed()  # make sure it is really full, not an old count
-                return self.put(name, image, digest)
+                return self.put(name, image, digest, wanted)
             raise ClockFull(len(image) + MARGIN, self.free)
         slot = min(fits, key=lambda s: self.last_used.get(s, 0))
+        if refused():
+            return None
         self.held.pop(slot, None)
         try:
             receipts = [dict(self.upload(slot, image), sha256=digest)]
@@ -394,7 +402,8 @@ def local_addresses():
         pass
     for tool in tools:
         try:
-            shown = subprocess.run(tool, capture_output=True, timeout=10).stdout.decode(errors="replace")
+            shown = subprocess.run(tool, capture_output=True, timeout=10,
+                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout.decode(errors="replace")
         except (OSError, subprocess.SubprocessError):
             continue
         pattern = r"IPv4[^\n]*?(\d+\.\d+\.\d+\.\d+)" if tool[0].startswith("ipconfig") else r"inet (?:addr:)?(\d+\.\d+\.\d+\.\d+)"

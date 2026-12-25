@@ -9,7 +9,7 @@ from token_tv.live import handler
 from token_tv.state import UsageStore
 from token_tv.web_assets import ASSETS
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-from helpers import temp_dir
+from helpers import off_season, temp_dir
 
 
 class WebAssetTests(unittest.TestCase):
@@ -59,6 +59,7 @@ class ThemesEndpointTests(unittest.TestCase):
             thread.join()
 
     def test_demo_build_writes_themes_without_apply(self):
+        off_season(self)
         import importlib.util
         import json
         import tempfile
@@ -77,6 +78,19 @@ class ThemesEndpointTests(unittest.TestCase):
         self.assertIn('<a class="brand" href="./"', html)  # also works under the GitHub Pages /token-tv/ path
         self.assertIn('id="gallery"', html)
         self.assertNotIn('★', html)  # no star request in the demo bar
+        self.assertIn('id="demo-state"', html)  # the fresh / OLD / missing selector
+
+        display = json.loads((out / 'demo-display.json').read_text(encoding='utf-8'))
+        self.assertEqual(display['states'], ['fresh', 'old', 'missing'])
+        from token_tv.display import STYLES
+        for style in STYLES:  # every face draws all three states
+            self.assertEqual({s for s in display['states'] if style in display['state_frames'][s]}, set(display['states']))
+        pixel = [display['state_frames'][state]['pixel'] for state in display['states']]
+        self.assertEqual(len({(out / path.lstrip('/')).read_bytes() for path in pixel}), 3)  # three different readings,
+        self.assertEqual(display['frames'], display['state_frames']['fresh'])  # and the old field still opens on fresh
+        for style, path in display['frames'].items():  # the fresh faces stay where issues #1-#6 link them
+            self.assertRegex(path, r'^/frames/[a-z-]+\.(jpg|gif)$')
+            self.assertTrue((out / path.lstrip('/')).is_file(), path)
 
 
 class GalleryTests(unittest.TestCase):

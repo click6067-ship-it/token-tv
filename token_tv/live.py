@@ -400,6 +400,10 @@ def session_choice(value):
     return {'enabled': False, 'style': 'list'}
 
 
+FOUND_NOTE = ('Working sessions went off: TokenTV found this clock by searching the network. '
+              'Turn them on again to send task titles to it.')
+
+
 class DisplayPreferences:
     def __init__(self, config_path, config):
         self.path = Path(config_path)
@@ -564,16 +568,25 @@ class DisplayPreferences:
         they are turned on again. When it cannot be saved it raises, and nothing changes."""
         with self.lock:
             updated = dict(load_config(self.path), device_url=url)
-            off = found and self.sessions['enabled']
-            if off:
+            running = found and self.sessions['enabled']
+            if running or found and session_choice(updated.get('session_screens'))['enabled']:  # (on in the file alone)
                 updated['session_screens'] = dict(self.sessions, enabled=False)
             write_json(self.path, updated)
             self.config = updated
-            if off:
-                self.sessions = updated['session_screens']
-                self.note = ('Working sessions went off: TokenTV found the clock at a new address. '
-                             'Turn them on again to send task titles to it.')
-                if self.held and self.held['screen'] >= 2:  # no session screens: a held session let go too
+            if running:
+                self.sessions, self.note = updated['session_screens'], FOUND_NOTE
+                if self.held and self.held['screen'] >= 2:  # no session screens: a held session lets go too
+                    self.held = None
+                    self.hold_count += 1
+
+    def heed_off(self):
+        """Switch the session screens off when the config has them off: `start`, finding a clock while this runs, says
+        so there. To be asked before the clock in the config is taken; raises when the config cannot be read."""
+        with self.lock:
+            saved = session_choice(load_config(self.path).get('session_screens'))
+            if self.sessions['enabled'] and not saved['enabled']:
+                self.sessions, self.note = saved, FOUND_NOTE
+                if self.held and self.held['screen'] >= 2:  # no session screens: a held session lets go too
                     self.held = None
                     self.hold_count += 1
 
@@ -1112,7 +1125,7 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 data = json.loads(self.rfile.read(length))
                 check = data.get('check') if isinstance(data, dict) else None
                 found = {item['check'] for item in locks.collection()['found']} if locks else set()
-                if check not in found or replays is None:
+                if not isinstance(check, str) or check not in found or replays is None:  # a list or {} is no name
                     raise ValueError('Not in the collection')
             except (ValueError, UnicodeError):
                 self.send_error(400, 'Choose a scene you have found')
@@ -1272,6 +1285,10 @@ def main(argv=None, ready=None):
         here = wanted and clock_lock(wanted, strict=True)
         elsewhere = bool(device and here and here != held['path'])  # the same name points at another address now
         if (device is None) != (not wanted) or (device and not same_place(wanted, device.base_url)) or elsewhere:
+            try:
+                preferences.heed_off()
+            except (OSError, ValueError):
+                return  # looked at again with the next reading
             path = wanted and hold_clock(wanted)
             if wanted and not path:
                 if refused['url'] != wanted:
@@ -1341,17 +1358,23 @@ def main(argv=None, ready=None):
             return None
         return switch_at(shown, came, moments.CLOCK.now())
 
-    def show(image, name, digest, what, receipts, where, paced, readable):
+    def show(image, name, digest, what, receipts, where, paced, readable, screens=()):
         """Send `image` and make it the one the clock shows, its loop starting as the switch is done; `what` is the
         agent's moment in it, `paced` when its pace ticks stand, `readable` whether its readout says the thinking
         word in `what` (said()). A bow, a treat or the break is then over: it plays that one loop, and what follows
-        is due as it ends."""
+        is due as it ends. False, the clock left as it was, when the picture has session `screens` and they were
+        switched off before it went (switched_off): to be drawn again without them."""
         nonlocal last_upload
         begun, on = moments.CLOCK.now(), {}
         shown_hold['count'] = preferences.hold_count  # what a key held as this picture went (a new key: at once)
         try:
-            slot, sent = device.put(name, image, digest)
+            put = device.put(name, image, digest, lambda: not switched_off(screens))
+            if put is None:
+                return False
+            slot, sent = put
             receipts.extend(sent)
+            if slot in device.SLOTS and switched_off(screens):  # sent meanwhile, to a slot that is not playing
+                return False
             where['phase'] = "activate"
             device.select(original, slot, on=lambda: on.update(at=moments.CLOCK.now(), wall=time.time()))
         except Exception:
@@ -1379,6 +1402,7 @@ def main(argv=None, ready=None):
         pace['at'] = paced
         displayed['what'] = what
         agents.shown(what, shown['at'], wall, readable)
+        return True
 
     def said(drawn, what):
         """Whether the picture of `drawn` (the snapshot with `what` on it) says the thinking word in `what` in a
@@ -1387,7 +1411,7 @@ def main(argv=None, ready=None):
 
     def switched_off(screens):
         """Whether a picture drawn with `screens` must not go any more: the session screens were switched off since.
-        Asked right before each upload, whatever it waited for (nothing, for a first picture or after a still face)."""
+        Asked right before each upload (device.put), whatever it waited for: a loop's end, the clock's list, nothing."""
         return bool(screens) and not preferences.snapshot()['sessions']['enabled']
 
     def keep_copy(name, image):
@@ -1514,9 +1538,8 @@ def main(argv=None, ready=None):
                         if stopping.is_set():
                             return delivered
                         continue  # a moment or a reading changed while the loop played out: draw it in
-                    if switched_off(screens):
+                    if not show(image, name, digest, what, receipts, where, paced, readable, screens):
                         continue
-                    show(image, name, digest, what, receipts, where, paced, readable)
                     break
                 if what is None:  # receipts say nothing of the agents' moments
                     write_json(state_dir / "display-receipt.json", {"at": int(time.time()), "style": style, "uploads": receipts})
@@ -1560,7 +1583,7 @@ def main(argv=None, ready=None):
                         if candidate:  # its address, and the session screens off, are saved first: else it waits
                             try:
                                 preferences.set_device(moved, found=True)
-                            except (OSError, ValueError):
+                            except Exception:  # noqa: BLE001 — whatever kept it from being saved, the lock goes back
                                 if path != held['path']:
                                     let_go(path)
                                 candidate = None
@@ -1635,10 +1658,9 @@ def main(argv=None, ready=None):
                 displayed['what'] = what
                 agents.shown(what, shown['at'], readable=readable)
                 continue
-            if switched_off(screens):
-                continue
             try:
-                show(image, name, digest, what, [], {}, paced, readable)
+                if not show(image, name, digest, what, [], {}, paced, readable, screens):
+                    continue
             except (OSError, ValueError, KeyError, HTTPException) as error:
                 agents.drop_bow()  # (a break stays due)
                 reason = problem_of(error)

@@ -1,5 +1,6 @@
 import io
 import json
+import sys
 import tempfile
 import time
 import unittest
@@ -13,6 +14,8 @@ from token_tv.sample import D, H, snapshot
 from token_tv.sources import codexbar_entry, load_config
 from token_tv.usage import normalize_codexbar
 from token_tv.web_assets import ASSETS
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402
 
 
 def pixels(image):
@@ -78,6 +81,7 @@ class AntigravityTests(unittest.TestCase):
                 load_config(path)
 
     def test_every_face_draws_anti(self):
+        helpers.off_season(self)
         now = time.time()
         data = snapshot(now, [('anti_a', 'ANTI A', 'antigravity', [('5H', 45, 2 * H)])])
         self.assertEqual([r['provider'] for r in overview_rows(data)], ['antigravity'])

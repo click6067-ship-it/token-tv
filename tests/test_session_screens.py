@@ -104,10 +104,17 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(load_config(self.path)['device_url'], 'http://192.0.2.7')
         self.assertEqual(prefs.screens(time.time()), [])
         self.assertEqual(load_config(self.path)['session_screens'], {'enabled': False, 'style': 'mascot'})
-        self.assertIn('new address', prefs.snapshot()['sessions_note'])
+        self.assertIn('searching the network', prefs.snapshot()['sessions_note'])
         prefs.set_sessions(True, 'mascot')  # picked again on the dashboard
         self.assertEqual([s.title for s in prefs.screens(time.time())], ['Sample session'])
         self.assertIsNone(prefs.snapshot()['sessions_note'])
+
+    def test_a_found_clock_turns_off_what_the_config_says_too(self):
+        prefs = self.prefs()  # off as it runs, and on in the file (edited meanwhile): on again at the next start
+        saved = dict(json.loads(self.path.read_text(encoding='utf-8')), session_screens={'enabled': True, 'style': 'list'})
+        self.path.write_text(json.dumps(saved), encoding='utf-8')
+        prefs.set_device('http://192.0.2.7', found=True)
+        self.assertEqual(load_config(self.path)['session_screens']['enabled'], False)
 
     def test_a_new_address_that_cannot_be_saved_changes_nothing(self):
         prefs = self.prefs()
@@ -361,6 +368,81 @@ class LoopTests(unittest.TestCase):
             return rig
         self.assertEqual(self.off_while_drawing(rig_of, self.switch_on), [])
 
+    def test_off_while_an_sd_pro_lists_its_album_sends_no_titles(self):
+        history(self.home, time.time() - 30)
+        listed, asked = PhotoDisplay.listed, []
+        with mock.patch('token_tv.device.LIST_SECONDS', -1):  # its album is read again before every upload
+            rig = Rig(self)
+
+            def listing(device):
+                out = listed(device)
+                if not asked:  # Off is saved as the clock answers, after the picture was drawn and let go
+                    asked.append(True)
+                    conn = http.client.HTTPConnection('127.0.0.1', rig.port, timeout=5)
+                    conn.request('POST', '/display/sessions', json.dumps({'enabled': False, 'style': 'list'}),
+                                 {'Content-Type': 'application/json'})
+                    self.assertEqual(conn.getresponse().status, 200)
+                return out
+            with mock.patch.object(PhotoDisplay, 'listed', listing):
+                self.switch_on(rig)
+                rig.clock.advance(3 * rig.poll)
+                rig.clock.settle()
+        self.assertTrue(asked)
+        self.assertFalse([name for name, image in rig.album['files'].items() if 6000 in screen_times(image)])
+        self.assertEqual(json.loads(urlopen(f'http://127.0.0.1:{rig.port}/display').read())['status'], 'ok')
+
+    def test_off_while_an_sd_pro_takes_the_titles_never_shows_them(self):
+        history(self.home, time.time() - 30)
+        rig, upload, asked = Rig(self), PhotoDisplay.upload, []
+
+        def sending(device, name, image):
+            out = upload(device, name, image)
+            if not asked and 6000 in screen_times(image):  # Off is saved while the clock takes the picture
+                asked.append(True)
+                conn = http.client.HTTPConnection('127.0.0.1', rig.port, timeout=5)
+                conn.request('POST', '/display/sessions', json.dumps({'enabled': False, 'style': 'list'}),
+                             {'Content-Type': 'application/json'})
+                self.assertEqual(conn.getresponse().status, 200)
+            return out
+        with mock.patch.object(PhotoDisplay, 'upload', sending):
+            self.switch_on(rig)
+            rig.clock.advance(3 * rig.poll)
+            rig.clock.settle()
+        self.assertTrue(asked)
+        self.assertFalse([image for _, image in rig.played if 6000 in screen_times(image)])  # in a slot, never on
+
+    def test_a_clock_start_finds_while_this_runs_gets_the_face_alone(self):
+        from token_tv import cli
+        history(self.home, time.time() - 30)
+
+        class NoClock(Rig):
+            """A Rig whose config has the session screens on and no clock yet."""
+            def start(self):
+                path = self.dir / 'config.json'
+                saved = dict(json.loads(path.read_text(encoding='utf-8')), session_screens={'enabled': True, 'style': 'list'})
+                del saved['device_url']
+                path.write_text(json.dumps(saved), encoding='utf-8')
+                super().start()
+        rig = NoClock(self, model='ultra')
+        rig.clock.advance(2 * rig.poll)
+        rig.clock.settle()
+        self.assertEqual(rig.uploads(), [])
+        path = rig.dir / 'config.json'
+        with mock.patch('token_tv.device.find_clocks', return_value=[rig.url]), mock.patch('sys.stdout', io.StringIO()):
+            self.assertTrue(cli.clock_now(path, load_config(path), True))  # `start`, by hand
+        for _ in range(4):
+            rig.clock.advance(rig.poll)
+            rig.clock.settle()
+        self.assertTrue(rig.uploads())
+        self.assertNotIn(6000, screen_times(rig.showing()[0]))
+        shown = json.loads(urlopen(f'http://127.0.0.1:{rig.port}/display').read())
+        self.assertFalse(shown['sessions']['enabled'])
+        self.assertIn('searching the network', shown['sessions_note'])
+        self.switch_on(rig)  # turned on again: this clock is the owner's
+        rig.clock.advance(3 * rig.poll)
+        rig.clock.settle()
+        self.assertIn(6000, screen_times(rig.showing()[0]))
+
     def test_only_an_ultra_gets_its_screens_in_short_frames(self):
         history(self.home, time.time() - 30)
         for model in ('ultra', 'sdpro'):
@@ -374,6 +456,12 @@ class LoopTests(unittest.TestCase):
                 self.assertEqual(max(gif_delays(shown)), 500 if model == 'ultra' else 6000)  # (no pace added on an SD_PRO)
 
     def test_a_found_clock_waits_for_its_address_to_be_saved(self):
+        self.found_as_the_config_breaks('{')
+
+    def test_a_found_clock_waits_for_a_config_that_is_one(self):
+        self.found_as_the_config_breaks('null')
+
+    def found_as_the_config_breaks(self, broken):
         import socket
         with socket.socket() as probe:  # an address nothing answers at: the clock's old one
             probe.bind(('127.0.0.1', 0))
@@ -383,7 +471,7 @@ class LoopTests(unittest.TestCase):
 
         def search(*args, **kwargs):
             if found.get('broken'):  # the config cannot be read just as the clock is found
-                (rig.dir / 'config.json').write_text('{', encoding='utf-8')
+                (rig.dir / 'config.json').write_text(broken, encoding='utf-8')
                 found['searched'] = True
             return found.get('url')
         with mock.patch.object(live, 'relocate', side_effect=search):
@@ -397,6 +485,7 @@ class LoopTests(unittest.TestCase):
             self.assertTrue(found.get('searched'))
             self.assertEqual(rig.uploads(), [])  # neither the titles nor the face: the old address is still the one
             self.assertTrue(rig.thread.is_alive())
+            self.assertNotIn(live.clock_lock(rig.url), live.LOCKS)  # given back: another TokenTV may drive it
             found['broken'] = False
             (rig.dir / 'config.json').write_text(saved, encoding='utf-8')
             for _ in range(40):

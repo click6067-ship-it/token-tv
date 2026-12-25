@@ -28,6 +28,11 @@ SKEW_SECONDS = 300  # how far ahead of this computer another one's clock may run
 AUTH_WORDS = ("auth", "login", "sign in", "token")
 
 
+# On Windows the background copy runs under pythonw.exe, which has no console, so every console program it
+# starts (codex, claude, codexbar) would open a window of its own, once a poll. 0 elsewhere.
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+
 def exe(name):
     """Full path of a CLI. On Windows npm installs `claude`/`codex` as .cmd shims that a bare name can't start."""
     return shutil.which(name) or name
@@ -57,7 +62,7 @@ def scoped_env(provider, root):
 
 class RPC:
     def __init__(self, command, env):
-        self.process = subprocess.Popen(command, env=env, stdin=subprocess.PIPE,
+        self.process = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, creationflags=NO_WINDOW,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                         text=True, bufsize=1)
         self.messages = queue.Queue()
@@ -120,6 +125,11 @@ class RPC:
 
 def load_config(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("The configuration is an object")
+    accounts = data.get("accounts", [])
+    if not isinstance(accounts, list) or not all(isinstance(account, dict) for account in accounts):
+        raise ValueError("accounts is a list of objects")
     if set(data) - {"accounts", "device_url", "poll_seconds", "font", "display_style", "update_check", "device_frame_ms",
                      "session_screens"}:
         raise ValueError("Unsupported configuration field")
@@ -133,7 +143,7 @@ def load_config(path):
     seen = set()
     allowed = {"key", "alias", "provider", "source_home", "email", "snapshot_file", "fallback_snapshot_file", "refresh_with_cli",
                "codexbar_command", "codexbar_url", "codexbar_source", "codexbar_provider"}
-    for account in data.get("accounts", []):
+    for account in accounts:
         if set(account) - allowed:
             raise ValueError("Only credential-free account metadata is allowed")
         if account.get("provider") == "gemini":  # one Google pet now, Anti; an old Gemini account still reads Gemini
@@ -244,7 +254,7 @@ def claude_payload(account):
         subprocess.run([exe("claude"), "-p", "Reply only OK.", "--tools", "",
                         "--no-session-persistence", "--max-turns", "1"],
                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=60)
+                       timeout=60, creationflags=NO_WINDOW)
         token = claude_token(root)
         headers["Authorization"] = "Bearer " + token
         profile = json_get("https://api.anthropic.com/api/oauth/profile", headers)
@@ -324,7 +334,7 @@ def codexbar_payload(account):
            if account.get("source_home") and account["provider"] not in CODEXBAR_ONLY else None)
     try:
         result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, text=True, timeout=60)
+                                stderr=subprocess.DEVNULL, text=True, timeout=60, creationflags=NO_WINDOW)
     except FileNotFoundError:
         raise SourceError("cli_unavailable") from None
     try:
