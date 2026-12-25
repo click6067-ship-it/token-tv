@@ -251,6 +251,22 @@ class SlotTests(unittest.TestCase):
             for before, after in zip(playing, playing[1:]):
                 self.assertNotEqual(before, after)
 
+    def test_a_picture_no_longer_wanted_is_neither_sent_nor_shown(self):
+        with serve(sd_pro_clock(self.state, self.calls)) as url:
+            display, asked = PhotoDisplay(url), []
+
+            def wanted():
+                asked.append(self.calls[-1])  # asked after the album was listed, right before the send
+                return False
+            self.assertIsNone(display.put("tokentv.gif", b"GIF-A", "a", wanted))
+            self.assertEqual(asked, [("GET", "/photo/list")])
+            self.assertNotIn("POST", [method for method, _ in self.calls])
+            for image in (b"GIF-LOOK", b"GIF-STILL"):
+                self.show(display, image)
+            digest = hashlib.sha256(b"GIF-LOOK").hexdigest()  # on the clock already, in a slot that is not playing
+            self.assertIsNone(display.put("tokentv.gif", b"GIF-LOOK", digest, lambda: False))
+            self.assertEqual(display.put("tokentv.gif", b"GIF-LOOK", digest, lambda: True), ("tokentv-b.gif", []))
+
     def test_a_picture_already_on_the_clock_is_a_switch_without_a_send(self):
         with serve(sd_pro_clock(self.state, self.calls)) as url:
             display = PhotoDisplay(url)
