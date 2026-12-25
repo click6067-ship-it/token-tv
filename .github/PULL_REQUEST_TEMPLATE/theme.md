@@ -8,6 +8,7 @@
 
 ### Checks
 
+- [ ] Asked in an issue first, and the maintainer said yes (link):
 - [ ] Renderer added to `token_tv/themes.py` `RENDERERS` and the id to `STYLES` in `token_tv/display.py`
 - [ ] 240×240 preview attached, rendered from sample data (`token-tv demo`), viewed at real size
 - [ ] Missing readings show a dash, never `0%`; old readings are marked

@@ -394,7 +394,8 @@ def local_addresses():
         pass
     for tool in tools:
         try:
-            shown = subprocess.run(tool, capture_output=True, timeout=10).stdout.decode(errors="replace")
+            shown = subprocess.run(tool, capture_output=True, timeout=10,
+                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout.decode(errors="replace")
         except (OSError, subprocess.SubprocessError):
             continue
         pattern = r"IPv4[^\n]*?(\d+\.\d+\.\d+\.\d+)" if tool[0].startswith("ipconfig") else r"inet (?:addr:)?(\d+\.\d+\.\d+\.\d+)"

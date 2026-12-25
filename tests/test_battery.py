@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from token_tv import arcade, lockbox, readout  # noqa: E402
 from token_tv.sample import D, H, snapshot  # noqa: E402
 
-from helpers import stepped_over  # noqa: E402
+from helpers import off_season, stepped_over  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -107,6 +107,7 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(arcade.action_label(self.row('codex'), {'mood': 'calm'}, box, 0, 60), 'SEALED NAME')
 
     def test_the_line_names_what_happens_on_the_clock(self):
+        off_season(self)
         now = time.time()
         data = snapshot(now, [('codex_a', 'CODEX A', 'codex', [('WEEK', 50, 3 * D)])])
         line = (60, 172, 240, 192)
@@ -118,6 +119,7 @@ class ActionTests(unittest.TestCase):
 
 class PaceTests(unittest.TestCase):
     def test_the_clock_gets_every_other_drawn_frame_and_a_loop_of_four_point_two_seconds(self):
+        off_season(self)
         now = time.time()
         data = snapshot(now, [('claude_a', 'CLAUDE A', 'claude', [('WEEK', 50, 3 * D)])])
         self.assertEqual(len(arcade.arcade_frames(data, now)), arcade.FRAMES // arcade.PLAYBACK)
@@ -130,6 +132,7 @@ class PaceTests(unittest.TestCase):
             self.assertEqual(stepped_over(ROOT / 'token_tv' / name, arcade.SPEED * arcade.PLAYBACK), [], name)
 
     def test_the_propeller_turns_at_the_clocks_pace(self):
+        off_season(self)
         now = time.time()
         data = snapshot(now, [('copilot_a', 'COPILOT A', 'copilot', [('MONTH', 46, 9 * D)])])
         data['accounts']['copilot_a']['active'] = True

@@ -16,7 +16,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-from helpers import own_tmp, temp_dir
+from helpers import off_season, own_tmp, temp_dir
 from test_device import sd_pro_clock, serve, ultra_clock
 
 from token_tv import arcade, display, live, moments, readout, sources, state
@@ -859,6 +859,16 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(raw(self.port, post_bytes(self.port, body=body, path='/collection/replay'))[0], 200)
         self.assertEqual(replays, ['box-1'])
 
+    def test_a_collection_replay_that_names_no_scene_is_a_400_and_not_a_dropped_connection(self):
+        class Locks:
+            def collection(self):
+                return {'found': [{'check': 'box-1'}]}
+        replays = []
+        self.serve(live.handler(UsageStore([]), None, Locks(), replays, threading.Event(), agents=self.m))
+        for body in (b'{"check":["box-1"]}', b'{"check":{"box-1":1}}', b'{"check":null}', b'{"check":1}'):
+            self.assertEqual(raw(self.port, post_bytes(self.port, body=body, path='/collection/replay'))[0], 400, body)
+        self.assertEqual(replays, [])
+
     def test_the_dashboards_other_paths_still_answer(self):
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
         conn.request('GET', '/display')
@@ -1288,10 +1298,14 @@ class Rig:
     seconds to its reset)]}, then set() and write(). The first reading is taken as TokenTV starts (`t0`), the next
     every `poll` seconds. `delay`: every send takes that long on the clock; `late`: the first one only (its picture,
     and so its loop, goes on that much later); `switch_off`: turning a slot off takes that long (the animation holds
-    meanwhile, as for every request)."""
+    meanwhile, as for every request). `at` is the computer's time unless given, so Arcade is off season, unless
+    `season`: then it goes by the date, as TokenTV does."""
     def __init__(self, test, providers=('claude',), state_dir=None, poll_seconds=None, frame_ms=None, wall=False,
-                 windows=None, model='sdpro', delay=0, at=None, late=0, switch_off=0, first_copy=None, address=None):
+                 windows=None, model='sdpro', delay=0, at=None, late=0, switch_off=0, first_copy=None, season=False,
+                 address=None):
         self.test = test
+        if not season:
+            off_season(test)
         self.dir = temp_dir(test)
         own_tmp(test)  # the clock locks
         self.clock = FakeClock()

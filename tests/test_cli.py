@@ -11,7 +11,7 @@ from unittest import mock
 from token_tv import cli, sources
 from token_tv.display import STYLES
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-from helpers import temp_dir
+from helpers import off_season, temp_dir
 
 
 def run(*argv):
@@ -169,6 +169,7 @@ class CliTest(unittest.TestCase):
         self.assertIn('token-tv start', err)
 
     def test_demo_renders_every_face_from_sample_data(self):
+        off_season(self)
         code, out, _ = run('demo', '--out', str(self.tmp / 'demo'), '--scale', '2')
         self.assertEqual(code, 0)
         files = list((self.tmp / 'demo').iterdir())

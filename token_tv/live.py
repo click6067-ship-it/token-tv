@@ -962,7 +962,7 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 data = json.loads(self.rfile.read(length))
                 check = data.get('check') if isinstance(data, dict) else None
                 found = {item['check'] for item in locks.collection()['found']} if locks else set()
-                if check not in found or replays is None:
+                if not isinstance(check, str) or check not in found or replays is None:  # a list or {} is no name
                     raise ValueError('Not in the collection')
             except (ValueError, UnicodeError):
                 self.send_error(400, 'Choose a scene you have found')

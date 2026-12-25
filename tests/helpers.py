@@ -1,8 +1,37 @@
-"""Test helpers: temporary folders that go away with their test."""
+"""Test helpers: temporary folders that go away with their test, Arcade off season for a test on the computer's own
+clock, and where a local date starts in any time zone."""
 import os
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
+
+from token_tv import seasons
+
+
+def off_season(test):
+    """Arcade in no season, whatever the date, until `test` ends: for a test that draws at the computer's own time.
+    Arcade dresses for the season of the date it draws (token_tv/seasons.py), and a season's props move: snow or bats
+    cross a still stage, and a loop of a few held pictures becomes one of up to sixty. Such a test would draw one way on
+    some days and another way on others. A test that draws at a fixed instant needs none of this: its date's season, or
+    none, is the same whenever it runs."""
+    patcher = mock.patch.object(seasons, 'season_on', lambda day: None)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
+def day_start(day):
+    """The second where this computer's date turns to `day` (a datetime.date): the first local time that exists on
+    that date, 00:00 as a rule. mktime asked for 00:00 can miss it: where the clocks go back to midnight (the Azores,
+    2026-10-25) 00:00 comes twice and mktime can give the second, an hour into the date; where they go forward across
+    midnight 00:00 never comes. A date that begins twice (the clocks going back across midnight, as St. John's did each
+    fall to 2010; no zone in tzdata 2026f in 2026 or 2027) gives one of its two beginnings."""
+    lo = int(time.mktime(day.timetuple()[:3] + (12, 0, 0, 0, 0, -1)))
+    lo, hi = lo - 2 * 86400, lo  # two days before noon that day, and its noon
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if time.localtime(mid)[:3] >= day.timetuple()[:3] else (mid, hi)
+    return hi
 
 
 def temp_dir(test):

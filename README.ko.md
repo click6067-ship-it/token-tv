@@ -6,15 +6,16 @@
   <a href="https://github.com/steipete/CodexBar#desk-display"><img alt="Listed in CodexBar" src="https://img.shields.io/badge/listed%20in-CodexBar-555555"></a>
 </p>
 
-<p align="center"><a href="https://click6067-ship-it.github.io/token-tv/collection/"><img src="docs/images/real-reactions.gif" width="360" alt="실제 TokenTV 시계가 예시 장면을 2.5배속으로 재생: Claude가 rm -rf를 돌리면 재판, 파일을 지우면 유령, 욕하면 등 돌리기, 허락이 필요하면 손 들기, 그리고 사용량 화면"></a></p>
+<p align="center"><a href="https://click6067-ship-it.github.io/token-tv/collection/"><img src="docs/images/desk-scenes-wide.gif" width="100%" alt="그림으로 그린 책상 위 시계에 TokenTV가 직접 그린 장면: Claude가 허락을 구하면 손 들기, rm -rf를 돌리면 재판, 파일을 지우면 유령, 턴이 끝나면 DONE, 그리고 Codex의 코드 비"></a><br><sub>책상은 그림이고, 화면은 모두 TokenTV가 그린 프레임이에요. <a href="https://click6067-ship-it.github.io/token-tv/meet/#real">실물 시계 보기</a></sub></p>
 
 약 5달러 알리익스프레스 시계(GeekMagic SmallTV)가 Claude Code와 Codex의 픽셀 펫이 됩니다. 에이전트에 반응하고 사용 한도를 보여 줍니다. 펌웨어는 그대로예요.
 
+**한 페이지로 보기:** [에이전트가 무엇을 하면 시계가 뭐라고 하는지](https://click6067-ship-it.github.io/token-tv/meet/), 장면과 한도부터 설치까지.  
 **모든 장면 보기:** [도감](https://click6067-ship-it.github.io/token-tv/collection/), 몇 개는 아직 봉인돼 있어요.  
 **구경하기:** [라이브 데모](https://click6067-ship-it.github.io/token-tv/) 또는 `npx token-tv demo`, 시계·로그인 없이 바로.  
 **설치하기:** 계속 켜 두는 컴퓨터에서 `npx token-tv start`(또는 `uvx token-tv start`). 같은 와이파이의 시계와 로그인된 도구를 찾습니다. AI에게 *"TokenTV 설정해줘"* 라고 해도 됩니다([AGENTS.md](AGENTS.md)).
 
-<p align="center"><img src="docs/images/real-photos.jpg" width="600" alt="실제 시계의 Digital, Sci-Fi HUD, Neon, Arcade 화면"></p>
+<p align="center"><img src="docs/images/desk-faces.png" width="600" alt="TokenTV가 그린 Digital, Sci-Fi HUD, Neon, Arcade 화면을 그림 속 책상 시계에 띄운 모습"></p>
 
 **Claude Code 모드:** Claude가 허락을 기다리면 Clawd가 손을 들고, 위험한 명령에는 법정을 열고, 소리치면 삐집니다([설정 방법](docs/claude-code-mod.md)).  
 **Arcade:** 코딩하는 동안 봇들도 바쁩니다. Codex는 코드 비로 꽃밭을 키우고, Grok은 로켓에 연료를 넣고, Copilot과 Anti도 함께합니다.

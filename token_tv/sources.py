@@ -28,6 +28,11 @@ SKEW_SECONDS = 300  # how far ahead of this computer another one's clock may run
 AUTH_WORDS = ("auth", "login", "sign in", "token")
 
 
+# On Windows the background copy runs under pythonw.exe, which has no console, so every console program it
+# starts (codex, claude, codexbar) would open a window of its own, once a poll. 0 elsewhere.
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+
 def exe(name):
     """Full path of a CLI. On Windows npm installs `claude`/`codex` as .cmd shims that a bare name can't start."""
     return shutil.which(name) or name
@@ -57,7 +62,7 @@ def scoped_env(provider, root):
 
 class RPC:
     def __init__(self, command, env):
-        self.process = subprocess.Popen(command, env=env, stdin=subprocess.PIPE,
+        self.process = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, creationflags=NO_WINDOW,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                         text=True, bufsize=1)
         self.messages = queue.Queue()
@@ -244,7 +249,7 @@ def claude_payload(account):
         subprocess.run([exe("claude"), "-p", "Reply only OK.", "--tools", "",
                         "--no-session-persistence", "--max-turns", "1"],
                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=60)
+                       timeout=60, creationflags=NO_WINDOW)
         token = claude_token(root)
         headers["Authorization"] = "Bearer " + token
         profile = json_get("https://api.anthropic.com/api/oauth/profile", headers)
@@ -324,7 +329,7 @@ def codexbar_payload(account):
            if account.get("source_home") and account["provider"] not in CODEXBAR_ONLY else None)
     try:
         result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, text=True, timeout=60)
+                                stderr=subprocess.DEVNULL, text=True, timeout=60, creationflags=NO_WINDOW)
     except FileNotFoundError:
         raise SourceError("cli_unavailable") from None
     try:
