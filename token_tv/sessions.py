@@ -175,15 +175,16 @@ class _Transcript:
             return
         if kind not in ('assistant', 'user'):
             return
-        when = _when(entry.get('timestamp'))
-        if when is not None:
-            self.activity = when if self.activity is None else max(self.activity, when)
         message = entry.get('message') if isinstance(entry.get('message'), dict) else {}
         raw = message.get('content')
         content = raw if isinstance(raw, list) else []
         said = raw if isinstance(raw, str) else content
         # Only Claude going on or a new request opens a turn that ended: a late tool result or a note of the app's
-        # after it changes nothing.
+        # after it changes nothing, and is no news of the session either (its minutes on the clock run on).
+        idle = self.turn_ended and kind == 'user' and not _interrupt(said) and not _prompt(entry, said)
+        when = _when(entry.get('timestamp'))
+        if when is not None and not idle:
+            self.activity = when if self.activity is None else max(self.activity, when)
         if kind == 'assistant':
             ended = message.get('stop_reason') == 'end_turn'
             if self.turn_ended and not ended:  # a new turn without a request (a task's news, say)

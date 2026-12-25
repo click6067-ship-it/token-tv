@@ -11,7 +11,7 @@ from unittest import mock
 from token_tv import cli, sources
 from token_tv.display import STYLES
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-from helpers import temp_dir
+from helpers import off_season, temp_dir
 
 
 def run(*argv):
@@ -169,6 +169,7 @@ class CliTest(unittest.TestCase):
         self.assertIn('token-tv start', err)
 
     def test_demo_renders_every_face_from_sample_data(self):
+        off_season(self)
         code, out, _ = run('demo', '--out', str(self.tmp / 'demo'), '--scale', '2')
         self.assertEqual(code, 0)
         files = list((self.tmp / 'demo').iterdir())
@@ -345,6 +346,25 @@ class StartTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(self.config.read_text(encoding='utf-8'))['device_url'], 'http://192.168.0.77')
         self.assertIn('Found a clock at 192.168.0.77', out)
+
+    def test_a_clock_it_finds_gets_no_task_titles_until_they_are_turned_on_again(self):
+        self.start()  # set up with no clock
+        plain = json.loads(self.config.read_text(encoding='utf-8'))
+        lone, two = ['http://192.168.0.77'], ['http://192.168.0.77', 'http://192.168.0.78']
+        for found, typed, extra, kept in ((lone, '', (), False),  # the one clock that answered may not be the owner's
+                                          (two, '2', (), True), ([], '192.168.0.78', (), True),  # chosen by the owner
+                                          (two, '', ('--device-url', '192.168.0.78'), True)):
+            for already in (True, False):
+                with self.subTest(found=found, extra=extra, already=already):
+                    self.config.write_text(json.dumps(dict(plain, session_screens={'enabled': True, 'style': 'mascot'})),
+                                           encoding='utf-8')
+                    with mock.patch('sys.stdin.isatty', return_value=True), mock.patch('builtins.input', return_value=typed):
+                        code, out, _, _, _ = self.start(*extra, found=found, already=already, yes=False)
+                    self.assertEqual(code, 0)
+                    saved = json.loads(self.config.read_text(encoding='utf-8'))
+                    self.assertEqual(saved['device_url'], lone[0] if found == lone else two[1])
+                    self.assertEqual(saved['session_screens'], {'enabled': kept, 'style': 'mascot'})
+                    self.assertEqual('Working sessions' in out, not kept)
 
     def test_an_https_address_is_kept_as_the_http_the_clock_speaks(self):
         self.start('--device-url', 'https://192.168.0.50')

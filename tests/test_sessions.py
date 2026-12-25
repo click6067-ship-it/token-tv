@@ -270,6 +270,25 @@ class ParseTranscriptTests(unittest.TestCase):
                 log = parse_transcript(write_log(self.d, f'b{n}.jsonl', [checked] + end + [prompt(at=9)]))
                 self.assertEqual(log.tasks, ())  # answered: that list is over
 
+    def test_a_note_after_a_turn_that_ended_restarts_no_time(self):
+        note = prompt('<system-reminder>\nToday is a sample day.\n</system-reminder>', at=1200)
+        entry, use_id = assistant('Bash', at=0, command='make')
+        stopped = [plan(items=items(('A', 'in_progress'), ('B', 'pending'))), entry, prompt('[Request interrupted by user]', at=5)]
+        for n, late in enumerate((note, dict(prompt('added', at=1200), isMeta=True), result(use_id, at=1200))):
+            with self.subTest(n):
+                log = parse_transcript(write_log(self.d, f'a{n}.jsonl', stopped + [late]))
+                self.assertEqual(log.last_activity, T0 + 5)
+                self.assertIsNone(classify(log, T0 + 1210))  # off the clock since minute 15: it does not come back
+        log = self.ended(('A', 'completed'), ('B', 'in_progress'), then=[note])
+        self.assertIsNone(classify(log, T0 + 1210))  # nor does a finished one
+
+    def test_a_question_stays_open_through_words_alone(self):
+        log = parse_transcript(write_log(self.d, 'a.jsonl', [
+            plan(items=items(('A', 'completed'), ('B', 'in_progress'))),
+            assistant('mcp__ccd_turn__wrap_up', at=5, recap='ok', blocked=True)[0], assistant(at=6, stop='end_turn')[0],
+            prompt('<task-notification> a task ended', at=8), assistant(at=9, stop='end_turn')[0]]))
+        self.assertEqual(classify(log, T0 + 60).state, 'stopped')  # the user has not answered yet
+
     def test_a_question_is_over_once_claude_goes_on(self):
         log = parse_transcript(write_log(self.d, 'a.jsonl', [
             plan(items=items(('A', 'completed'), ('B', 'in_progress'))),

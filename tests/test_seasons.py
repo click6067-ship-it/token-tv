@@ -16,9 +16,10 @@ from unittest import mock
 from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402
 from test_moments import Rig  # noqa: E402
 
-from token_tv import arcade, claude_moments, display, pet_moments, readout, seasons  # noqa: E402
+from token_tv import arcade, claude_moments, display, pet_moments, readout, seasons, space  # noqa: E402
 from token_tv.display import STYLES, render_page  # noqa: E402
 from token_tv.moments import loop_end  # noqa: E402
 from token_tv.sample import D, H, snapshot  # noqa: E402
@@ -99,7 +100,7 @@ class Frozen:
 
 class SeasonDatesTests(unittest.TestCase):
     def test_halloween_and_christmas_take_in_every_date_through_their_last_in_any_year(self):
-        for year in (2026, 2027, 2031):
+        for year in (2026, 2027, 2028, 2031):  # (2028: a leap year)
             for name, (first, last) in (('halloween', ((10, 25), (11, 1))), ('christmas', ((12, 18), (12, 26)))):
                 day = datetime.date(year, *first)
                 self.assertIsNone(seasons.season_on(day - datetime.timedelta(days=1)))
@@ -132,11 +133,13 @@ class SeasonDatesTests(unittest.TestCase):
 
     def test_a_season_starts_at_local_midnight_and_ends_at_the_last_second_of_its_last_date(self):
         for (y, m, d), name in (((2026, 10, 25), 'halloween'), ((2026, 12, 18), 'christmas'), ((2027, 2, 6), 'seollal')):
-            self.assertIsNone(seasons.season_at(local(y, m, d, 0, 0, 0) - 1))
-            self.assertEqual(seasons.season_at(local(y, m, d, 0, 0, 0)), name)
+            start = helpers.day_start(datetime.date(y, m, d))  # the date's first local time, 00:00 as a rule (helpers.py)
+            self.assertIsNone(seasons.season_at(start - 1))
+            self.assertEqual(seasons.season_at(start), name)
         for (y, m, d), name in (((2026, 11, 1), 'halloween'), ((2026, 12, 26), 'christmas'), ((2027, 2, 8), 'seollal')):
-            self.assertEqual(seasons.season_at(local(y, m, d, 23, 59, 59)), name)
-            self.assertIsNone(seasons.season_at(local(y, m, d, 23, 59, 59) + 1))
+            end = helpers.day_start(datetime.date(y, m, d) + datetime.timedelta(1)) - 1
+            self.assertEqual(seasons.season_at(end), name)
+            self.assertIsNone(seasons.season_at(end + 1))
 
     @unittest.skipUnless(hasattr(time, 'tzset'), 'needs a settable time zone')
     def test_the_date_is_this_computers_own_not_utcs(self):
@@ -216,6 +219,27 @@ class InSeasonTests(unittest.TestCase):
                         seen |= changed(stage(a), stage(b))
                     self.assertTrue(seen, (season, provider, row))
                     self.assertLessEqual(seen, inks, (season, provider, row))
+
+    def test_pets_sharing_the_loop_are_dressed_the_same_way(self):
+        """Two, three or four pets on the clock each get a half, a third or a quarter of the loop, and the props' rounds
+        go by the turn: there too only props are added, idle and at work."""
+        layouts = (PETS[0:2], PETS[2:4], (PETS[4], PETS[0]), PETS[0:3], PETS[2:5], PETS[0:4], PETS[1:5])
+        for season in SEASONS:
+            inks = palette(season)
+            for pets in layouts:
+                for active in (False, True):
+                    data = snapshot(self.NOW, [(f'{p}_a', 'A', p, WINDOWS[p]) for p in pets])
+                    for row in data['accounts'].values():
+                        row['active'] = active
+                    plain, dressed = frames(data, self.NOW, None), frames(data, self.NOW, season)
+                    self.assertEqual(len(plain), len(dressed))
+                    seen = set()
+                    for a, b in zip(plain, dressed):
+                        self.assertEqual(a.crop((0, 0, 240, 28)).tobytes(), b.crop((0, 0, 240, 28)).tobytes())
+                        self.assertEqual(a.crop((0, 170, 240, 240)).tobytes(), b.crop((0, 170, 240, 240)).tobytes())
+                        seen |= changed(stage(a), stage(b))
+                    self.assertTrue(seen, (season, pets, active))
+                    self.assertLessEqual(seen, inks, (season, pets, active))
 
     def test_clawds_body_under_its_hats_brim_is_its_own(self):
         """Clawd standing still: below the top two rows of its head every pixel of its own is where it was (the hat
@@ -307,13 +331,17 @@ class InSeasonTests(unittest.TestCase):
 
     def test_other_faces_wear_nothing(self):
         data = snapshot(self.NOW)
-        with mock.patch.object(display, 'time', Frozen(self.NOW)), mock.patch.object(readout, 'time', Frozen(self.NOW)):
+        # every face at the one instant: Space, for one, picks its scenery by the half hour
+        with mock.patch.object(display, 'time', Frozen(self.NOW)), \
+                mock.patch.object(readout, 'time', Frozen(self.NOW)), mock.patch.object(space, 'time', Frozen(self.NOW)):
             for style in STYLES:
                 if style == 'arcade':
                     continue
                 with mock.patch.object(seasons, 'season_at', lambda at=None: 'christmas'):
                     dressed = render_page(data, style=style)
-                self.assertEqual(dressed, render_page(data, style=style), style)
+                with mock.patch.object(seasons, 'season_at', lambda at=None: None):  # off season, even on a date in one
+                    plain = render_page(data, style=style)
+                self.assertEqual(dressed, plain, style)
 
     def test_a_seasons_gif_still_fits_on_the_clock(self):
         for season in SEASONS:
@@ -340,7 +368,7 @@ class SeasonOnTheClockTests(unittest.TestCase):
         days = [local(2026, 10, 24, 12, 1, 5), local(2026, 10, 25, 12, 1, 5), local(2026, 10, 26, 12, 1, 5),
                 local(2026, 11, 1, 12, 1, 5), local(2026, 11, 2, 12, 1, 5)]
         days = [t + (1 - int(t // 60) % 6) % 6 * 60 for t in days]  # the same minute of keeping still in any zone
-        rig = Rig(self, at=days[0], windows={'claude': [('5H', 40, 3 * H)]})
+        rig = Rig(self, at=days[0], windows={'claude': [('5H', 40, 3 * H)]}, season=True)
         shown, _ = rig.showing()
         self.assertEqual(count(Image.open(io.BytesIO(shown)), HAT_INK['halloween']), 0)
         polls = 1

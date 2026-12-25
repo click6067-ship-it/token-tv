@@ -313,27 +313,30 @@ def dashboard_port():
 
 
 def pick_clock(interactive):
-    """The clock's address: found on this Wi-Fi, chosen when there are several, else asked; '' = dashboard only."""
+    """(The clock's address, whether a person gave it): found on this Wi-Fi, chosen when there are several, else asked;
+    '' = dashboard only. One only found may be someone else's."""
     from token_tv.device import find_clocks
     print('Looking for your clock on this Wi-Fi...', flush=True)
     found = find_clocks()
     if len(found) == 1:
         print(f'Found a clock at {urlparse(found[0]).hostname}')
-        return found[0]
+        return found[0], False
     if found and interactive:
         for n, url in enumerate(found, 1):
             print(f'  {n}. {urlparse(url).hostname}')
         choice = ask('Which clock? Number', '1')
-        return found[int(choice) - 1] if choice.isdigit() and 1 <= int(choice) <= len(found) else found[0]
+        if choice.isdigit() and 1 <= int(choice) <= len(found):
+            return found[int(choice) - 1], True
+        return found[0], False
     if found:
         print(f'Found {len(found)} clocks; using {urlparse(found[0]).hostname} (pass --device-url to choose)')
-        return found[0]
+        return found[0], False
     if not interactive:
         print(f'No clock found on this Wi-Fi: the dashboard runs without one. Once the clock is on the Wi-Fi, run\n'
               f'{cmd("start")} again to find it, or give its address: {cmd("start --device-url 192.168.0.50")}')
-        return ''
+        return '', False
     print('No clock found on this Wi-Fi. Its address shows on the clock screen when it starts.')
-    return ask('Clock address, e.g. 192.168.0.50 (blank = dashboard only)')
+    return ask('Clock address, e.g. 192.168.0.50 (blank = dashboard only)'), True
 
 
 def clock_now(path, config, interactive):
@@ -341,8 +344,8 @@ def clock_now(path, config, interactive):
     on its own (`--yes`, as the computer starts it): a lone clock on a shared Wi-Fi may be someone else's."""
     if config.get('device_url') or not interactive:
         return True
-    found = pick_clock(interactive)
-    return not found or save_clock(path, config, found) is not None
+    found, given = pick_clock(interactive)
+    return not found or save_clock(path, config, found, given) is not None
 
 
 def start(args):
@@ -428,7 +431,7 @@ def start(args):
             return 1
         device = args.device_url
         if device is None:
-            device = pick_clock(interactive)
+            device, _ = pick_clock(interactive)
         if device and not device.startswith(('http://', 'https://')):
             device = 'http://' + device
         try:
@@ -540,9 +543,10 @@ def codexbar_accounts(only, have, interactive):
     return accounts
 
 
-def save_clock(path, config, address):
+def save_clock(path, config, address, given=True):
     """Keep the clock address given on the command line in the config, saying so; a running TokenTV takes it up
-    within a minute. None, having said why, when it is not an address."""
+    within a minute. None, having said why, when it is not an address. One not `given` by a person, only found on the
+    network, turns the session screens off in the same write: it gets no task titles until they are turned on again."""
     wanted = address if address.startswith(('http://', 'https://')) else 'http://' + address
     try:
         wanted = device_address(wanted)
@@ -551,17 +555,26 @@ def save_clock(path, config, address):
         return None
     if wanted != config.get('device_url'):
         config['device_url'] = wanted
-        update_config(path, device_url=wanted)
+        off = update_config(path, not given, device_url=wanted)
         print(f'The clock is at {wanted} from now on (saved in {path}).')
+        if off:
+            print('Working sessions went off: this clock was found by searching the network. Turn them on again on the '
+                  'dashboard to send task titles to it.')
     return wanted
 
 
-def update_config(path, **changes):
+def update_config(path, screens_off=False, **changes):
     """Write these keys into the config as it is on disk now: a running TokenTV may have just saved another key
-    (the face picked on its dashboard, say), and an older copy here must not undo it."""
+    (the face picked on its dashboard, say), and an older copy here must not undo it. With `screens_off`, the session
+    screens go off as well; True when they were on."""
     current = json.loads(path.read_text(encoding='utf-8'))
     current.update(changes)
+    screens = current.get('session_screens')
+    off = screens_off and isinstance(screens, dict) and bool(screens.get('enabled'))
+    if off:
+        current['session_screens'] = dict(screens, enabled=False)
     write_private(path, json.dumps(current, indent=2) + '\n')
+    return off
 
 
 def refuses_only(path, config, only):

@@ -1,6 +1,7 @@
 import copy
 import io
 import json
+import sys
 import tempfile
 import threading
 import unittest
@@ -16,10 +17,13 @@ from token_tv.display import STYLES, gauge_color, render_page
 from token_tv.live import DisplayPreferences, handler
 from token_tv.sources import load_config
 from token_tv.state import UsageStore
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
+import helpers  # noqa: E402
 
 
 class DisplayStyleTests(unittest.TestCase):
     def test_style_picker_persists_without_querying_accounts(self):
+        helpers.off_season(self)
         account = {'key': 'a', 'alias': 'CLAUDE A', 'provider': 'claude', 'email': 'owner@example.com'}
         row = dict(account, status='ok', windows=[{'label': 'WEEK', 'used_percent': 94, 'resets_at': None}], fetched_at=100)
         fetch = Mock(return_value=row)
@@ -69,6 +73,7 @@ class DisplayStyleTests(unittest.TestCase):
                 thread.join()
 
     def test_all_styles_keep_same_payload_contract_and_unknown_states(self):
+        helpers.off_season(self)
         sample = {'accounts': {'a': {'alias': 'CLAUDE A', 'provider': 'claude', 'status': 'auth_required', 'windows': []}}}
         frames = [render_page(sample, style=style) for style in STYLES]
         self.assertEqual(len(set(frames)), len(STYLES))
@@ -113,6 +118,7 @@ if __name__ == '__main__':
 
 class ConfiguredServicesOnlyTest(unittest.TestCase):
     def test_only_services_with_accounts_get_a_row(self):
+        helpers.off_season(self)
         import time
         from token_tv.display import STYLES, overview_rows, render_page
         from token_tv.sample import H, snapshot

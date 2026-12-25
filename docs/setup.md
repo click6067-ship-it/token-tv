@@ -123,9 +123,10 @@ at once, until you or Claude go on. A finished one says `DONE` for ten minutes, 
 notes the app adds on its own. Three sessions at most;
 the face alone when there are none. Times move in ten-minute steps, so time passing alone sends the clock nothing. A
 raised hand or another moment of an agent's goes on at once, not after the session screens. Switching them off drops
-a loop with them that waits for its turn. When TokenTV finds the clock at a new address by searching the network, it
-turns the session screens off and says so on the dashboard: the clock that answered may not be yours, so no task title
-goes to it until you turn them on again. On a SmallTV-Ultra each screen plays as short frames: that clock answers the
+a loop with them that waits for its turn. When TokenTV finds the clock by searching the network (at a new address, or
+the one clock `token-tv start` finds later), it turns the session screens off and says so on the dashboard: the clock
+that answered may not be yours, so no task title goes to it until you turn them on again. One you choose from a list
+or give the address of keeps them on. On a SmallTV-Ultra each screen plays as short frames: that clock answers the
 network only between two frames.
 
 TokenTV reads the task lists from each session's own history, `<home>/projects/*/*.jsonl` in the default Claude home
