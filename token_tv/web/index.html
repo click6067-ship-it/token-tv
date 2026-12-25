@@ -34,6 +34,9 @@
       <div class="device"><div class="lcd"><img id="frame" width="240" height="240" alt="Live clock preview"></div></div>
       <label for="clock-style">Clock style</label>
       <select id="clock-style" class="control"></select>
+      <p class="field-label" id="sessions-label">Working sessions</p>
+      <div class="session-seg" role="group" aria-labelledby="sessions-label"><button type="button" class="control" data-sessions="off" aria-pressed="false" disabled>Off</button><button type="button" class="control" data-sessions="list" aria-pressed="false" disabled>List</button><button type="button" class="control" data-sessions="mascot" aria-pressed="false" disabled>Mascot</button></div>
+      <p class="quiet" id="sessions-note" hidden></p>
       <button class="control primary" id="apply" type="button" disabled>Apply to clock</button>
       <p id="display-state" role="status">Loading clock status</p>
       <p class="quiet">240 × 240 · The web appearance is separate from your clock style.</p>

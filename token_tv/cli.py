@@ -262,12 +262,56 @@ def demo(args):
             big = Image.open(io.BytesIO(image)).resize((240 * args.scale,) * 2, Image.Resampling.NEAREST)
             big.save(out / f'demo-{style}@{args.scale}x.png')
         print(name)
+    from token_tv.sample import sample_sessions
+    from token_tv.session_faces import SESSION_STYLES, render_session
+    sessions = sample_sessions(time.time())
+    for style in SESSION_STYLES:
+        for n, session in enumerate(sessions, 2):  # numbered like the keys: the face is screen 1
+            name = out / f'demo-sessions-{style}{"-stopped" if session.state == "stopped" else ""}.png'
+            render_session(session, style, n, len(sessions) + 1, time.time()).save(name)
+            print(name)
     from token_tv.autostart import how
     print(f'Sample data only (DEMO). For your own usage on your clock: {how()} start')
     return 0
 
 
 PORTS = range(8787, 8797)  # the dashboard's port: the first one free, when another program has 8787
+
+
+def show(args):
+    """Hold screen `args.screen` on the clock through the TokenTV running for this config (for hotkeys: one line, and
+    exit code 1 when it did not happen)."""
+    from urllib.error import HTTPError
+    from urllib.request import ProxyHandler, Request, build_opener
+    missing = 'TokenTV is not running on this computer'
+    try:
+        url = (Path(args.config).expanduser().parent / 'state' / 'live.url').read_text(encoding='utf-8').strip()
+    except OSError:
+        print(missing)
+        return 1
+    request = Request(url.rstrip('/') + '/display/show', data=json.dumps({'screen': args.screen}).encode(),
+                      headers={'Content-Type': 'application/json'})
+    try:
+        with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
+            answer = json.loads(response.read(65536))
+            held = answer['held']
+    except HTTPError as refusal:
+        try:
+            print(json.loads(refusal.read(65536))['error'])
+        except (OSError, ValueError, KeyError, TypeError):
+            print(f'TokenTV refused: {refusal.code}')
+        return 1
+    except (OSError, ValueError, KeyError, TypeError, HTTPException):
+        print(missing)
+        return 1
+    said = ('Back to the loop' if held is None else 'Holding the face' if held['screen'] == 1 else
+            f"Holding screen {held['screen']}: {held.get('title') or 'a session'}")
+    if answer.get('status') == 'preview_only':  # a key that changes nothing on a clock says why
+        said += ' (no clock connected: nothing reaches a clock)'
+    elif answer.get('status') == 'error' or answer.get('problem'):
+        said += f" (the clock gets no pictures now: {(answer.get('problem') or {}).get('text') or 'see the dashboard'})"
+    print(said)
+    return 0
 
 
 def running(port):
@@ -298,27 +342,30 @@ def dashboard_port():
 
 
 def pick_clock(interactive):
-    """The clock's address: found on this Wi-Fi, chosen when there are several, else asked; '' = dashboard only."""
+    """(The clock's address, whether a person gave it): found on this Wi-Fi, chosen when there are several, else asked;
+    '' = dashboard only. One only found may be someone else's."""
     from token_tv.device import find_clocks
     print('Looking for your clock on this Wi-Fi...', flush=True)
     found = find_clocks()
     if len(found) == 1:
         print(f'Found a clock at {urlparse(found[0]).hostname}')
-        return found[0]
+        return found[0], False
     if found and interactive:
         for n, url in enumerate(found, 1):
             print(f'  {n}. {urlparse(url).hostname}')
         choice = ask('Which clock? Number', '1')
-        return found[int(choice) - 1] if choice.isdigit() and 1 <= int(choice) <= len(found) else found[0]
+        if choice.isdigit() and 1 <= int(choice) <= len(found):
+            return found[int(choice) - 1], True
+        return found[0], False
     if found:
         print(f'Found {len(found)} clocks; using {urlparse(found[0]).hostname} (pass --device-url to choose)')
-        return found[0]
+        return found[0], False
     if not interactive:
         print(f'No clock found on this Wi-Fi: the dashboard runs without one. Once the clock is on the Wi-Fi, run\n'
               f'{cmd("start")} again to find it, or give its address: {cmd("start --device-url 192.168.0.50")}')
-        return ''
+        return '', False
     print('No clock found on this Wi-Fi. Its address shows on the clock screen when it starts.')
-    return ask('Clock address, e.g. 192.168.0.50 (blank = dashboard only)')
+    return ask('Clock address, e.g. 192.168.0.50 (blank = dashboard only)'), True
 
 
 def clock_now(path, config, interactive):
@@ -326,8 +373,8 @@ def clock_now(path, config, interactive):
     on its own (`--yes`, as the computer starts it): a lone clock on a shared Wi-Fi may be someone else's."""
     if config.get('device_url') or not interactive:
         return True
-    found = pick_clock(interactive)
-    return not found or save_clock(path, config, found) is not None
+    found, given = pick_clock(interactive)
+    return not found or save_clock(path, config, found, given) is not None
 
 
 def start(args):
@@ -413,7 +460,7 @@ def start(args):
             return 1
         device = args.device_url
         if device is None:
-            device = pick_clock(interactive)
+            device, _ = pick_clock(interactive)
         if device and not device.startswith(('http://', 'https://')):
             device = 'http://' + device
         try:
@@ -525,9 +572,10 @@ def codexbar_accounts(only, have, interactive):
     return accounts
 
 
-def save_clock(path, config, address):
+def save_clock(path, config, address, given=True):
     """Keep the clock address given on the command line in the config, saying so; a running TokenTV takes it up
-    within a minute. None, having said why, when it is not an address."""
+    within a minute. None, having said why, when it is not an address. One not `given` by a person, only found on the
+    network, turns the session screens off in the same write: it gets no task titles until they are turned on again."""
     wanted = address if address.startswith(('http://', 'https://')) else 'http://' + address
     try:
         wanted = device_address(wanted)
@@ -536,17 +584,26 @@ def save_clock(path, config, address):
         return None
     if wanted != config.get('device_url'):
         config['device_url'] = wanted
-        update_config(path, device_url=wanted)
+        off = update_config(path, not given, device_url=wanted)
         print(f'The clock is at {wanted} from now on (saved in {path}).')
+        if off:
+            print('Working sessions went off: this clock was found by searching the network. Turn them on again on the '
+                  'dashboard to send task titles to it.')
     return wanted
 
 
-def update_config(path, **changes):
+def update_config(path, screens_off=False, **changes):
     """Write these keys into the config as it is on disk now: a running TokenTV may have just saved another key
-    (the face picked on its dashboard, say), and an older copy here must not undo it."""
+    (the face picked on its dashboard, say), and an older copy here must not undo it. With `screens_off`, the session
+    screens go off as well; True when they were on."""
     current = json.loads(path.read_text(encoding='utf-8'))
     current.update(changes)
+    screens = current.get('session_screens')
+    off = screens_off and isinstance(screens, dict) and bool(screens.get('enabled'))
+    if off:
+        current['session_screens'] = dict(screens, enabled=False)
     write_private(path, json.dumps(current, indent=2) + '\n')
+    return off
 
 
 def refuses_only(path, config, only):
@@ -788,6 +845,8 @@ def main(argv=None):
     commands.add_parser('run', parents=[config], help='start the dashboard and drive the clock',
                         add_help=False)
     commands.add_parser('notify', help="for Codex's notify setting: tell TokenTV a turn ended (docs/claude-code-mod.md)")
+    w = commands.add_parser('show', parents=[config], help='hold one screen on the clock: 1 the face, 2 and up a session, 0 the loop again')
+    w.add_argument('screen', type=int, choices=range(10), metavar='0-9')
 
     args, extra = parser.parse_known_args(argv)
     global CONFIG
@@ -808,7 +867,7 @@ def main(argv=None):
         parser.print_help()
         return 0
     return {'setup': setup, 'doctor': doctor, 'demo': demo, 'start': start, 'add': add,
-            'autostart': autostart_command, 'update': update}[args.command](args)
+            'autostart': autostart_command, 'update': update, 'show': show}[args.command](args)
 
 
 def entry():
