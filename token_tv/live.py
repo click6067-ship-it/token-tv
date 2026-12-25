@@ -1,6 +1,7 @@
 """Live account dashboard and stock-firmware image publisher."""
 import argparse
 import atexit
+import contextlib
 import dataclasses
 import hashlib
 import io
@@ -37,6 +38,8 @@ from token_tv.private_files import open_private, private_dir, write_private
 from token_tv.update import UpdateNotice
 from token_tv.web_assets import HTML, ASSETS, asset
 from token_tv.sources import load_config
+from token_tv.session_faces import LONGEST_FRAME_MS, SESSION_MS, SESSION_STYLES, session_loop
+from token_tv.sessions import SessionReader, homes_from_config
 from token_tv.state import ACTIVE_SECONDS, MIN_FETCH_SECONDS, UsageStore
 
 # How long an SD_PRO shows each picture of a GIF (m1): the delay the GIF gives it, but never less than one tick of
@@ -199,6 +202,29 @@ def reason_of(row):
     return {'text': f'Could not read it ({code})', 'at': None}
 
 
+def drop_old_loop(state_dir):
+    """Remove a loop with session screens that an earlier build kept in `state_dir`: their titles stay on the clock
+    alone. Told apart by its long still screens, which no face has. False while it is in use elsewhere (open in
+    another program on Windows, say): worth another try later."""
+    path = state_dir / FILES[1]
+    try:
+        kept = path.read_bytes()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        old = max(gif_delays(kept), default=0) >= SESSION_MS
+    except (OSError, ValueError, SyntaxError):  # not a picture
+        return True
+    if old:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            return False
+    return True
+
+
 LOCKS = {}  # open lock files by path, held for the life of the process (a clock's until another replaces it)
 
 
@@ -326,6 +352,44 @@ class Wake:
             return why
 
 
+def with_sessions(image, sessions, style, now, drawn=None, longest=None):
+    """`image` with a screen for each of `sessions` after it; `image` alone when there are none, or when drawing them
+    fails: the session screens never cost the usual face. `drawn`, a list, gets the sessions that made it in;
+    `longest`: session_loop's."""
+    if drawn is not None:
+        drawn.clear()
+    if not sessions:
+        return image
+    try:
+        return session_loop(image, sessions, style, now, drawn, longest)
+    except Exception:  # noqa: BLE001
+        if drawn is not None:
+            drawn.clear()
+        return image
+
+
+def session_choice(value):
+    """The saved session screens choice, or off in the List style when it is missing or not one TokenTV knows."""
+    if (isinstance(value, dict) and set(value) == {'enabled', 'style'} and isinstance(value['enabled'], bool)
+            and value['style'] in SESSION_STYLES):
+        return dict(value)
+    return {'enabled': False, 'style': 'list'}
+
+
+def from_this_computer(client_address):
+    """Whether a request came from this computer: a loopback address over TCP, or the state folder's socket."""
+    if not isinstance(client_address, tuple):
+        return True
+    try:
+        return ipaddress.ip_address(str(client_address[0]).split('%')[0]).is_loopback
+    except ValueError:
+        return False
+
+
+FOUND_NOTE = ('Working sessions went off: TokenTV found this clock by searching the network. '
+              'Turn them on again to send task titles to it.')
+
+
 class DisplayPreferences:
     def __init__(self, config_path, config):
         self.path = Path(config_path)
@@ -336,11 +400,56 @@ class DisplayPreferences:
         self.lock = threading.Lock()
         self.changed = Wake()
         self.trouble = None  # why pictures do not reach the clock now, for the dashboard
+        self.sessions = session_choice(config.get('session_screens'))
+        self._reader = None  # made the first time the session screens are on: off, nothing about them is looked up
+        self.note = None  # why the session screens were switched off, for the dashboard (a clock found by searching)
+        self.on_change = None  # called when the session screens change, so a picture waiting for its loop is drawn again
+        self.reading = threading.Lock()
+
+    @property
+    def reader(self):
+        """The session reader, made on first use from the config's Claude homes."""
+        if self._reader is None:
+            try:
+                homes = homes_from_config(self.config)
+            except Exception as error:  # noqa: BLE001 — homes that cannot be found give no sessions, not a stop
+                print(f"TokenTV cannot find the Claude homes for the session screens: {error}", flush=True)
+                homes = []
+            self._reader = SessionReader(homes)
+        return self._reader
 
     def snapshot(self):
         with self.lock:
             return {'style': self.style, 'applied_style': self.applied_style,
-                    'status': self.status, 'styles': list(STYLES), 'problem': self.trouble}
+                    'status': self.status, 'styles': list(STYLES), 'problem': self.trouble,
+                    'sessions': dict(self.sessions), 'session_styles': list(SESSION_STYLES), 'sessions_note': self.note}
+
+    def set_sessions(self, enabled, style):
+        """Show the Claude Code sessions at work after the usual face (`enabled`), each in `style`; saved."""
+        if not isinstance(enabled, bool) or style not in SESSION_STYLES:
+            raise ValueError('Unknown session screen choice')
+        with self.lock:
+            choice = {'enabled': enabled, 'style': style}
+            updated = dict(load_config(self.path), session_screens=choice)
+            write_json(self.path, updated)
+            self.config = updated
+            self.sessions = choice
+            self.note = None
+        self.changed.set()
+        if self.on_change:
+            self.on_change()
+
+    def screens(self, now):
+        """The sessions to show after the usual face now (none while the session screens are off), in loop order."""
+        with self.lock:
+            enabled = self.sessions['enabled']
+        if not enabled:
+            return []
+        with self.reading:  # the clock's loop and the dashboard's preview read from one cache
+            try:
+                return self.reader.read(now)
+            except Exception:  # noqa: BLE001 — a history that breaks the reader costs its screens, not the face
+                return []
 
     def set_style(self, style):
         if style not in STYLES:
@@ -353,12 +462,27 @@ class DisplayPreferences:
             self.status = 'queued' if self.config.get('device_url') else 'preview_only'
         self.changed.set()
 
-    def set_device(self, url):
-        """The clock moved to `url` (the router gave it a new address): kept in the config from now on."""
+    def set_device(self, url, found=False):
+        """The clock moved to `url` (the router gave it a new address): kept in the config from now on. One `found` by
+        searching the network may not be the owner's: the session screens go off, so no task title goes to it until
+        they are turned on again. When it cannot be saved it raises, and nothing changes."""
         with self.lock:
             updated = dict(load_config(self.path), device_url=url)
+            running = found and self.sessions['enabled']
+            if running or found and session_choice(updated.get('session_screens'))['enabled']:  # (on in the file alone)
+                updated['session_screens'] = dict(self.sessions, enabled=False)
             write_json(self.path, updated)
             self.config = updated
+            if running:
+                self.sessions, self.note = updated['session_screens'], FOUND_NOTE
+
+    def heed_off(self):
+        """Switch the session screens off when the config has them off: `start`, finding a clock while this runs, says
+        so there. To be asked before the clock in the config is taken; raises when the config cannot be read."""
+        with self.lock:
+            saved = session_choice(load_config(self.path).get('session_screens'))
+            if self.sessions['enabled'] and not saved['enabled']:
+                self.sessions, self.note = saved, FOUND_NOTE
 
     def problem(self, reason, address=None, detail=''):
         """What keeps pictures from the clock now (a PROBLEMS key), since when; None once one arrives again."""
@@ -619,6 +743,11 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 if pace and pace.get('at') is not None:  # the pace ticks where the clock's picture has them
                     snapshot['pace_at'] = pace['at']
                 body = render_page(snapshot, int(path[7]), style)
+                # The clock's own face: its whole loop. Only on this computer: a dashboard open to the network keeps
+                # the sessions' names and tasks to itself.
+                if preferences is not None and local_only and style == display['style']:
+                    now = time.time()
+                    body = with_sessions(body, preferences.screens(now), display['sessions']['style'], now)
                 content_type = "image/gif" if body[:4] == b"GIF8" else "image/jpeg"
             elif path == '/themes':
                 body = json.dumps(theme_payload()).encode()
@@ -669,6 +798,9 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
             if urlparse(self.path).path == '/collection/replay':
                 self.replay_request()
                 return
+            if urlparse(self.path).path == '/display/sessions':
+                self.sessions_request()
+                return
             if urlparse(self.path).path != '/display/style':
                 self.send_error(404)
                 return
@@ -693,6 +825,37 @@ def handler(store, preferences=None, locks=None, replays=None, wake=None, local_
                 preferences.set_style(data['style'])
             except (OSError, ValueError):  # the config could not be written, or read back (edited by hand, say)
                 self.send_error(500, 'Could not save display choice')
+                return
+            self.reply(200, json.dumps(preferences.snapshot()).encode())
+
+        def sessions_request(self):
+            """POST /display/sessions {"enabled": bool, "style": "list" | "mascot"}: the session screens, saved. From
+            this computer only, even when the dashboard is open to the network: turning them on reads its histories."""
+            if preferences is None:
+                self.send_error(409, 'Display settings unavailable')
+                return
+            if not from_this_computer(self.client_address):
+                self.send_error(403, 'Session screens are chosen only from this computer')
+                return
+            origin = self.headers.get('Origin')
+            if origin and not same_origin(origin, self.headers.get('Host')):
+                self.send_error(403, 'Origin mismatch')
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 1024 or self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                    raise ValueError('Invalid JSON request')
+                data = json.loads(self.rfile.read(length))
+                if (not isinstance(data, dict) or set(data) != {'enabled', 'style'} or not isinstance(data['enabled'], bool)
+                        or data['style'] not in SESSION_STYLES):
+                    raise ValueError('Unknown session screen choice')
+            except (ValueError, UnicodeError):
+                self.send_error(400, 'Choose on or off and a supported session style')
+                return
+            try:
+                preferences.set_sessions(data['enabled'], data['style'])
+            except (OSError, ValueError):
+                self.send_error(500, 'Could not save session screens choice')
                 return
             self.reply(200, json.dumps(preferences.snapshot()).encode())
 
@@ -856,6 +1019,10 @@ def main(argv=None, ready=None):
         private_dir(state_dir)  # history, snapshots and the clock's backup: this user's alone
     except OSError as error:
         raise SystemExit(f"TokenTV cannot write its state folder {state_dir} ({error.strerror or error}).")
+    old_loop = {'left': not drop_old_loop(state_dir)}  # still there: tried again before each picture
+    if old_loop['left']:
+        print(f"TokenTV cannot remove an old picture with task titles yet ({state_dir / FILES[1]} is in use?); "
+              "it tries again later.", flush=True)
     held = {'path': None}  # the clock lock this run holds, as it was taken
     if not (args.once or args.restore_display):
         try:
@@ -919,6 +1086,7 @@ def main(argv=None, ready=None):
 
     shown = {'at': None, 'loop': None}  # when the clock's GIF started (moments.CLOCK), and its loop on that clock
     frame_ms = config.get('device_frame_ms') or DEVICE_FRAME_MS  # an SD_PRO's pace (m1)
+    drew = {'digest': None, 'sessions': False}  # the last picture() drawn, and whether its loop has sessions
     pace = {'at': None}  # when the pace ticks in the clock's picture stand (x4): time alone sends no new picture
     readings = {'count': 0}  # usage readings taken in: a picture waiting for its loop's end is drawn again with one
     lost = {'polls': 0, 'scanned': None}  # polls in a row the clock did not answer, and when it was last looked for
@@ -931,14 +1099,18 @@ def main(argv=None, ready=None):
     # Sends in a row of a picture with the break that the clock did not take, and when the break goes once more after
     # the first of them: as the loop the clock plays then ends (moments.CLOCK), or None.
     failed = {'break': 0, 'again': None}
+    copy_failed = threading.Event()  # a picture's copy could not be kept, said once (keep_copy)
     kick = threading.Event()  # set when the moments change, and to stop: a wait for a loop's end looks again
     agents = moments.Moments({account.get('provider') for account in config['accounts']},
                              wake=lambda: (kick.set(), preferences.changed.set('moment')), active=ACTIVE_SECONDS)
 
+    preferences.on_change = kick.set
+
     def version():
-        """What a picture waiting for its loop's end was drawn from: the moments due, the readings in and Arcade's
-        season (x8: one drawn as a season begins or ends is drawn again with the new date's props)."""
-        return agents.count, readings['count'], season_at(time.time())
+        """What a picture waiting for its loop's end was drawn from: the moments due, the readings in, Arcade's season
+        (x8: one drawn as a season begins or ends is drawn again with the new date's props) and the session screens
+        (switched off, one waiting with them is not sent)."""
+        return agents.count, readings['count'], season_at(time.time()), tuple(preferences.snapshot()['sessions'].values())
 
     def follow_clock():
         """The clock to drive: the address in the config, read again each minute (`start` finding the clock, or
@@ -957,6 +1129,10 @@ def main(argv=None, ready=None):
         here = wanted and clock_lock(wanted, strict=True)
         elsewhere = bool(device and here and here != held['path'])  # the same name points at another address now
         if (device is None) != (not wanted) or (device and not same_place(wanted, device.base_url)) or elsewhere:
+            try:
+                preferences.heed_off()
+            except (OSError, ValueError):
+                return  # looked at again with the next reading
             path = wanted and hold_clock(wanted)
             if wanted and not path:
                 if refused['url'] != wanted:
@@ -1018,16 +1194,29 @@ def main(argv=None, ready=None):
             moments.CLOCK.wait(kick, min(until, until if turn is None else turn) - now)
         return False
 
-    def show(image, name, digest, what, receipts, where, paced, readable):
+    def switch_due(came, what):
+        """switch_at for a picture with the moment `what`: an agent's moment of its own (a raised hand, say) goes at
+        once while the clock's loop has session screens in it, never behind their still seconds."""
+        if moments.urgent(what) and shown.get('sessions'):
+            return None
+        return switch_at(shown, came, moments.CLOCK.now())
+
+    def show(image, name, digest, what, receipts, where, paced, readable, screens=()):
         """Send `image` and make it the one the clock shows, its loop starting as the switch is done; `what` is the
         agent's moment in it, `paced` when its pace ticks stand, `readable` whether its readout says the thinking
         word in `what` (said()). A bow, a treat or the break is then over: it plays that one loop, and what follows
-        is due as it ends."""
+        is due as it ends. False, the clock left as it was, when the picture has session `screens` and they were
+        switched off before it went (switched_off): to be drawn again without them."""
         nonlocal last_upload
         begun, on = moments.CLOCK.now(), {}
         try:
-            slot, sent = device.put(name, image, digest)
+            put = device.put(name, image, digest, lambda: not switched_off(screens))
+            if put is None:
+                return False
+            slot, sent = put
             receipts.extend(sent)
+            if slot in device.SLOTS and switched_off(screens):  # sent meanwhile, to a slot that is not playing
+                return False
             where['phase'] = "activate"
             device.select(original, slot, on=lambda: on.update(at=moments.CLOCK.now(), wall=time.time()))
         except Exception:
@@ -1047,28 +1236,59 @@ def main(argv=None, ready=None):
         # old slot off after the new one went on too (and every one of a full activation).
         shown['at'], wall = moments.CLOCK.now(), time.time()
         shown['loop'] = loop_seconds(image, device, frame_ms) if name == FILES[1] else None
+        shown['sessions'] = digest == drew['digest'] and drew['sessions']  # whether the loop sent has session screens
         last_upload = (name, digest)
         pace['at'] = paced
         displayed['what'] = what
         agents.shown(what, shown['at'], wall, readable)
+        return True
 
     def said(drawn, what):
         """Whether the picture of `drawn` (the snapshot with `what` on it) says the thinking word in `what` in a
         readout: not behind SLOW, BOO! or SULKING. A word's minute on the clock starts only once it does."""
         return bool(what and what[0] == 'state' and what[3]) and word_readable(drawn)
 
-    def picture(snapshot, style, egg=None):
-        """(image, its file name, digest, when its pace ticks stand) for `snapshot` on `style`. Time passing alone
-        moves no pace tick on the clock (x4): a picture that differs from the clock's in its ticks alone is the
-        clock's own, its ticks where they stood; any other change draws them as they stand now."""
+    def switched_off(screens):
+        """Whether a picture drawn with `screens` must not go any more: the session screens were switched off since.
+        Asked right before each upload (device.put), whatever it waited for: a loop's end, the clock's list, nothing."""
+        return bool(screens) and not preferences.snapshot()['sessions']['enabled']
+
+    def keep_copy(name, image):
+        """Keep the face the clock gets in the state folder. A copy that cannot be written costs the clock nothing."""
+        try:
+            write_private(state_dir / name, image)
+        except OSError as error:
+            if not copy_failed.is_set():
+                copy_failed.set()
+                print(f"TokenTV cannot keep a copy of its picture ({error.strerror or error}).", flush=True)
+
+    def session_screens(what):
+        """The sessions at work, to go after the usual face (with or without a ghost, the back turned or the thinking
+        word: moments.urgent's 'state'); a moment of its own (a wait, a bow, a pet) keeps its loop to itself."""
+        return preferences.screens(time.time()) if what is None or what[0] == 'state' else ()
+
+    def picture(snapshot, style, egg=None, sessions=()):
+        """(image, its file name, digest, when its pace ticks stand) for `snapshot` on `style`, with a screen for
+        each of `sessions` after it. Time passing alone moves no pace tick on the clock (x4): a picture that differs
+        from the clock's in its ticks alone is the clock's own, its ticks where they stood; any other change draws
+        them as they stand now."""
+        kept = []  # the sessions that made it into the loop (one too big for the clock leaves them out)
+
+        def drawn(at):
+            image = render_page(dict(snapshot, pace_at=at), 0, style, egg=egg)
+            return with_sessions(image, sessions, preferences.snapshot()['sessions']['style'], time.time(), kept,
+                                 LONGEST_FRAME_MS if getattr(device, 'MODEL', None) == 'ultra' else None)
         if style == 'arcade' and pace['at'] is not None and last_upload:
-            image = render_page(dict(snapshot, pace_at=pace['at']), 0, style, egg=egg)
+            image = drawn(pace['at'])
             name, digest = FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest()
             if (name, digest) == last_upload:
+                drew.update(digest=digest, sessions=bool(kept))
                 return image, name, digest, pace['at']
         at = time.time()
-        image = render_page(dict(snapshot, pace_at=at), 0, style, egg=egg)
-        return image, FILES[1] if image[:4] == b"GIF8" else FILES[0], hashlib.sha256(image).hexdigest(), at
+        image = drawn(at)
+        digest = hashlib.sha256(image).hexdigest()
+        drew.update(digest=digest, sessions=bool(kept))
+        return image, FILES[1] if image[:4] == b"GIF8" else FILES[0], digest, at
 
     def cycle(refresh=True, egg=None, came=None):
         """Read (if `refresh`: `--once`; a running TokenTV reads in read_usage), draw and upload; True once the
@@ -1083,6 +1303,8 @@ def main(argv=None, ready=None):
         delivered = False
         if refresh:
             store.refresh()
+        if old_loop['left']:
+            old_loop['left'] = not drop_old_loop(state_dir)
         snapshot = base()
         style = preferences.snapshot()['style']
         if not args.once and device:
@@ -1108,25 +1330,30 @@ def main(argv=None, ready=None):
                     follows = style == 'arcade' and egg is None  # a one-off takes the whole loop: no moment in it
                     what, since, mark = agents.wanted() if follows else (None, None, None)
                     drawn = moments.overlay(snapshot, what, mark)
-                    image, name, digest, paced = picture(drawn, style, egg)
+                    screens = session_screens(what) if egg is None else ()
+                    image, name, digest, paced = picture(drawn, style, egg, screens)
                     readable = said(drawn, what)
                     if (name, digest) == last_upload:  # identical frames are not rewritten to flash
                         displayed['what'] = what
                         agents.shown(what, shown['at'], readable=readable)
                         break
-                    if what is None:  # a picture with an agent's moment in it is never kept
-                        write_private(state_dir / name, image)
+                    if what is None and not screens:  # a picture with a moment or session titles is never kept
+                        keep_copy(name, image)
+                    elif screens:  # nor an older one: the titles stay on the clock alone
+                        with contextlib.suppress(OSError):  # (in use elsewhere: a face's own copy, no titles in it)
+                            (state_dir / name).unlink(missing_ok=True)
                     # The clock plays and answers on one core: while it takes a picture the animation holds. So
                     # the send and the switch go together as the loop ends: the loop plays out whole, holds a
                     # moment, and the new one starts. A one-off's event or a box's cut-in waits for it too.
-                    due = switch_at(shown, came, moments.CLOCK.now())
+                    due = switch_due(came, what)
                     if follows and due is not None and what != displayed['what']:  # as sync_moments would show it
                         due = min(due, switch_at(shown, since, moments.CLOCK.now()))
                     if due is not None and not hold(due, seen, what, follows):
                         if stopping.is_set():
                             return delivered
                         continue  # a moment or a reading changed while the loop played out: draw it in
-                    show(image, name, digest, what, receipts, where, paced, readable)
+                    if not show(image, name, digest, what, receipts, where, paced, readable, screens):
+                        continue
                     break
                 if what is None:  # receipts say nothing of the agents' moments
                     write_json(state_dir / "display-receipt.json", {"at": int(time.time()), "style": style, "uploads": receipts})
@@ -1154,7 +1381,7 @@ def main(argv=None, ready=None):
                     if lost_search_due(lost['polls'], lost['scanned'], time.monotonic()):
                         lost['scanned'] = time.monotonic()
                         again = open_display(device.base_url)  # the same address, maybe now an Ultra that was off
-                        if type(again) is not type(device):
+                        if not again.guessed and type(again) is not type(device):  # (no answer says nothing of it)
                             device = again
                         moved = relocate(device.base_url)
                         candidate = moved and open_display(moved)
@@ -1167,12 +1394,20 @@ def main(argv=None, ready=None):
                         if candidate and not path:  # another TokenTV drives the clock there
                             preferences.problem('other_tokentv', moved)
                             candidate = None
+                        if candidate:  # its address, and the session screens off, are saved first: else it waits
+                            try:
+                                preferences.set_device(moved, found=True)
+                            except Exception:  # noqa: BLE001 — whatever kept it from being saved, the lock goes back
+                                if path != held['path']:
+                                    let_go(path)
+                                candidate = None
+                                print(f"TokenTV found a clock at {moved} but cannot save its address; it keeps "
+                                      "the old one until it can.", flush=True)
                         if candidate:
                             if held['path'] != path:
                                 let_go(held['path'])
                             held['path'] = path
                             device = candidate
-                            preferences.set_device(moved)
                             lost['polls'] = 0
                             preferences.changed.set()  # send to it now, not at the next poll
                             print(f"TokenTV found the clock at its new address {moved}.", flush=True)
@@ -1224,9 +1459,10 @@ def main(argv=None, ready=None):
                 cycle(False)  # shows is not known (a send failed): one in full, drawn from what TokenTV has, with the
                 continue  # moment, at once or as the loop it holds ends
             drawn = moments.overlay(base(), what, mark)
-            image, name, digest, paced = picture(drawn, 'arcade')
+            screens = session_screens(what)
+            image, name, digest, paced = picture(drawn, 'arcade', None, screens)
             readable = said(drawn, what)
-            due = switch_at(shown, since, moments.CLOCK.now())  # the end of the loop that was playing when it became due
+            due = switch_due(since, what)  # the end of the loop that was playing when it became due
             if due is not None and not hold(due, seen, what):
                 if stopping.is_set():
                     return
@@ -1236,7 +1472,8 @@ def main(argv=None, ready=None):
                 agents.shown(what, shown['at'], readable=readable)
                 continue
             try:
-                show(image, name, digest, what, [], {}, paced, readable)
+                if not show(image, name, digest, what, [], {}, paced, readable, screens):
+                    continue
             except (OSError, ValueError, KeyError, HTTPException) as error:
                 agents.drop_bow()  # (a break stays due)
                 reason = problem_of(error)

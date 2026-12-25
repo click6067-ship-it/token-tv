@@ -43,6 +43,14 @@ class LiveTests(unittest.TestCase):
         self.assertNotIn("DO-NOT-EXPORT", json.dumps(row))
         self.assertNotIn("wrong@example.com", json.dumps(row))
 
+    def test_a_configuration_of_another_shape_is_a_value_error(self):
+        path = temp_dir(self) / 'config.json'
+        for text in ('null', '[]', '3', '{"accounts": null}', '{"accounts": [null]}', '{"accounts": 3}'):
+            with self.subTest(text):
+                path.write_text(text, encoding='utf-8')
+                with self.assertRaises(ValueError):  # what every reader of it expects
+                    load_config(path)
+
     def test_configuration_rejects_secret_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"

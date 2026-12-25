@@ -27,3 +27,22 @@ def snapshot(now=None, sample=SAMPLE):
             row['today'] = TODAY[key]
         accounts[key] = row
     return {'schema': 1, 'updated_at': now or 0, 'accounts': accounts}
+
+
+# Synthetic Claude Code sessions for the session screens' demo and previews: one at work, one stopped 12 minutes ago.
+SESSION_SAMPLE = [
+    ('sample-working', 'Migrate payments API', 'working', 60,
+     [('Read the current code', 'completed'), ('Write tests for the flow', 'completed'),
+      ('Swap the HTTP client', 'completed'), ('Fix the webhooks', 'in_progress'), ('Run the full suite', 'pending'),
+      ('Open the PR', 'pending')]),
+    ('sample-stopped', 'Nightly data import', 'stopped', 12 * 60,
+     [('Download the export', 'completed'), ('Check the row counts', 'in_progress'), ('Load into staging', 'pending'),
+      ('Email the summary', 'pending')]),
+]
+
+
+def sample_sessions(now):
+    from token_tv.sessions import Session, Task
+    return [Session(key=key, title=title, tasks=tuple(Task(t, s) for t, s in tasks), state=state,
+                    last_activity=now - ago)
+            for key, title, state, ago, tasks in SESSION_SAMPLE]
