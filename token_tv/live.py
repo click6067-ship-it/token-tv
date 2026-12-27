@@ -1609,6 +1609,8 @@ def main(argv=None, ready=None):
                     write_json(state_dir / "display-receipt.json", receipt)
                 preferences.delivered(style, False)
         snapshot['display'] = preferences.snapshot()
+        if snapshot['display']['held']:  # which screen, not the session's title: titles stay off the disk
+            snapshot['display']['held'] = {'screen': snapshot['display']['held']['screen']}
         write_json(state_dir / "snapshot.json", snapshot)
         if args.output:
             write_json(args.output, snapshot)

@@ -268,6 +268,15 @@ class ClockHoldTests(unittest.TestCase):
         self.assertIn(6000, screen_times(rig.showing()[0]))  # the loop with the sessions is on the clock
         return rig
 
+    def test_a_held_title_is_not_kept_on_disk(self):
+        rig = self.rig()
+        self.assertEqual(self.post(rig, '/display/show', {'screen': 3})[0], 200)
+        rig.clock.advance(2 * rig.poll)
+        rig.clock.settle()
+        kept = {path.name: path.read_bytes() for path in rig.state.iterdir() if path.is_file() and path.suffix == '.json'}
+        self.assertEqual(json.loads(kept['snapshot.json'])['display']['held'], {'screen': 3})
+        self.assertEqual([name for name, data in kept.items() if b'Alpha' in data or b'Beta' in data], [])
+
     def test_holding_a_session_goes_at_once(self):
         rig = self.rig()
         loop_ends = rig.end_of_loop()
