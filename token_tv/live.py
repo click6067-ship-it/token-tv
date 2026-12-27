@@ -1362,21 +1362,23 @@ def main(argv=None, ready=None):
         """Send `image` and make it the one the clock shows, its loop starting as the switch is done; `what` is the
         agent's moment in it, `paced` when its pace ticks stand, `readable` whether its readout says the thinking
         word in `what` (said()). A bow, a treat or the break is then over: it plays that one loop, and what follows
-        is due as it ends. False, the clock left as it was, when the picture has session `screens` and they were
-        switched off before it went (switched_off): to be drawn again without them."""
+        is due as it ends. False when the picture has session `screens` and they were switched off before the clock
+        showed it (switched_off, asked before the send and again before the switch): to be drawn again without them."""
         nonlocal last_upload
-        begun, on = moments.CLOCK.now(), {}
+        begun, on, wanted = moments.CLOCK.now(), {}, lambda: not switched_off(screens)
         shown_hold['count'] = preferences.hold_count  # what a key held as this picture went (a new key: at once)
         try:
-            put = device.put(name, image, digest, lambda: not switched_off(screens))
+            put = device.put(name, image, digest, wanted)
             if put is None:
                 return False
             slot, sent = put
             receipts.extend(sent)
-            if slot in device.SLOTS and switched_off(screens):  # sent meanwhile, to a slot that is not playing
-                return False
             where['phase'] = "activate"
-            device.select(original, slot, on=lambda: on.update(at=moments.CLOCK.now(), wall=time.time()))
+            if not device.select(original, slot, lambda: on.update(at=moments.CLOCK.now(), wall=time.time()), wanted):
+                if device.active is None:  # it left the last picture for this one: the next goes in full
+                    last_upload = None
+                where['phase'] = "upload"
+                return False
         except Exception:
             if shown['at'] is not None:  # the old loop held while the clock tried: it ends that much later
                 shown['at'] += moments.CLOCK.now() - begun
@@ -1411,7 +1413,8 @@ def main(argv=None, ready=None):
 
     def switched_off(screens):
         """Whether a picture drawn with `screens` must not go any more: the session screens were switched off since.
-        Asked right before each upload (device.put), whatever it waited for: a loop's end, the clock's list, nothing."""
+        Asked right before each upload (device.put) and before the clock shows it (device.select), whatever came in
+        between: a loop's end, the clock's list, nothing."""
         return bool(screens) and not preferences.snapshot()['sessions']['enabled']
 
     def keep_copy(name, image):

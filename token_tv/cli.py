@@ -56,12 +56,14 @@ def login_state(provider, home):
     return 'no'
 
 
-def ask(prompt, default=''):
+def ask(prompt, default='', closed=None):
+    """What is typed, or `default` for Enter alone. When there is no answer at all (Ctrl+D), `closed` if given, else
+    `default` too."""
     shown = f' [{default}]' if default and not prompt.rstrip().endswith(']') else ''  # '[Y/n]' already shows it
     try:
         answer = input(f'{prompt}{shown}: ').strip()
     except EOFError:
-        answer = ''
+        return default if closed is None else closed
     return answer or default
 
 
@@ -353,7 +355,7 @@ def pick_clock(interactive):
     if found and interactive:
         for n, url in enumerate(found, 1):
             print(f'  {n}. {urlparse(url).hostname}')
-        choice = ask('Which clock? Number', '1')
+        choice = ask('Which clock? Number', '1', closed='')  # (no answer is no choice: only found)
         if choice.isdigit() and 1 <= int(choice) <= len(found):
             return found[int(choice) - 1], True
         return found[0], False
