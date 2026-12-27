@@ -366,6 +366,20 @@ class StartTest(unittest.TestCase):
                     self.assertEqual(saved['session_screens'], {'enabled': kept, 'style': 'mascot'})
                     self.assertEqual('Working sessions' in out, not kept)
 
+    def test_no_answer_to_which_clock_is_no_choice(self):
+        self.start()  # set up with no clock
+        plain = json.loads(self.config.read_text(encoding='utf-8'))
+        for typed, kept in (({'side_effect': EOFError}, False), ({'return_value': '7'}, False),  # Ctrl+D; not on the list
+                            ({'return_value': ''}, True), ({'return_value': '1'}, True)):  # Enter takes the [1] it shows
+            with self.subTest(typed):
+                self.config.write_text(json.dumps(dict(plain, session_screens={'enabled': True, 'style': 'list'})),
+                                       encoding='utf-8')
+                with mock.patch('sys.stdin.isatty', return_value=True), mock.patch('builtins.input', **typed):
+                    code, _, _, _, _ = self.start(found=['http://192.168.0.77', 'http://192.168.0.78'], already=True, yes=False)
+                self.assertEqual(code, 0)
+                saved = json.loads(self.config.read_text(encoding='utf-8'))
+                self.assertEqual((saved['device_url'], saved['session_screens']['enabled']), ('http://192.168.0.77', kept))
+
     def test_an_https_address_is_kept_as_the_http_the_clock_speaks(self):
         self.start('--device-url', 'https://192.168.0.50')
         self.assertEqual(json.loads(self.config.read_text(encoding='utf-8'))['device_url'], 'http://192.168.0.50')

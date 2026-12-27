@@ -412,6 +412,59 @@ class LoopTests(unittest.TestCase):
         self.assertTrue(asked)
         self.assertFalse([image for _, image in rig.played if 6000 in screen_times(image)])  # in a slot, never on
 
+    def test_off_while_the_clock_is_switched_over_shows_no_titles(self):
+        # The titles are on the clock already, not shown: a full activation reads its settings before it shows them.
+        history(self.home, time.time() - 30)
+
+        class On(Rig):
+            """A Rig whose config has the session screens on from the start, on `style`."""
+            style = 'arcade'
+
+            def start(self):
+                path = self.dir / 'config.json'
+                saved = dict(json.loads(path.read_text(encoding='utf-8')), display_style=self.style,
+                             session_screens={'enabled': True, 'style': 'list'})
+                path.write_text(json.dumps(saved), encoding='utf-8')
+                rigs.append(self)
+                super().start()
+
+        class OnDigital(On):
+            style = 'digital'  # a still face alone, a loop with its sessions
+        for model, kind in (('sdpro', PhotoDisplay), ('ultra', UltraDisplay)):
+            for rig_kind in (On, OnDigital):
+                with self.subTest(model, style=rig_kind.style):
+                    rigs, sent, asked, shown = [], [], [], []
+                    upload, capture, request = kind.upload, kind.capture, PhotoDisplay.request
+
+                    def sending(device, name, image):
+                        if 6000 in screen_times(image):
+                            sent.append(name)
+                        return upload(device, name, image)
+
+                    def reading(device):
+                        out = capture(device)
+                        if sent and not asked:  # Off is saved as the clock answers
+                            asked.append(True)
+                            conn = http.client.HTTPConnection('127.0.0.1', rigs[0].port, timeout=5)
+                            conn.request('POST', '/display/sessions', json.dumps({'enabled': False, 'style': 'list'}),
+                                         {'Content-Type': 'application/json'})
+                            self.assertEqual(conn.getresponse().status, 200)
+                        return out
+
+                    def asking(device, path, *args, **kwargs):
+                        if path.startswith('/set?img=') or path.startswith('/photo/toggle') and path.endswith('state=1'):
+                            name = path.split('=')[1].split('&')[0].split('%2F')[-1]
+                            shown.append(rigs[0].album['files'].get(name, b''))
+                        return request(device, path, *args, **kwargs)
+                    with mock.patch.object(kind, 'upload', sending), mock.patch.object(kind, 'capture', reading), \
+                            mock.patch.object(PhotoDisplay, 'request', asking):
+                        rig = rig_kind(self, model=model)
+                        rig.clock.advance(3 * rig.poll)
+                        rig.clock.settle()
+                    self.assertTrue(asked)
+                    self.assertTrue(shown)  # the usual face went on
+                    self.assertFalse([image for image in shown if 6000 in screen_times(image)])
+
     def test_a_clock_start_finds_while_this_runs_gets_the_face_alone(self):
         from token_tv import cli
         history(self.home, time.time() - 30)

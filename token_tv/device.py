@@ -177,14 +177,19 @@ class PhotoDisplay:
         self.held[slot] = (digest, len(image))
         return slot, receipts
 
-    def select(self, original, name, on=None):
+    def select(self, original, name, on=None, wanted=None):
         """Make `name` the one picture the clock shows: between slots two toggles, else the full activation. If
         anything fails, what the clock has enabled is unknown: the next change lists it and activates in full.
         `on()`, when given, is called as the picture goes on: as its slot is turned on, the old one still to go off
         (so a caller knows it was on the clock even if that fails). The switch is done, and the picture's loop under
-        way, only once this returns: the clock's animation holds for every request, the last one too."""
+        way, only once this returns: the clock's animation holds for every request, the last one too.
+
+        `wanted()`, when given, is asked right before the request that shows the picture, after everything read for it:
+        False, and it is not shown, when it says no; True once it is on."""
         try:
             if self.active in self.SLOTS and name in self.SLOTS and self.active != name:
+                if wanted is not None and not wanted():
+                    return False
                 self.toggle("photo", "name", name, True)  # the new one on before the old one off: never empty
                 self.enabled.add(name)
                 if on:
@@ -192,7 +197,9 @@ class PhotoDisplay:
                 self.toggle("photo", "name", self.active, False)
                 self.enabled.discard(self.active)
             elif self.active != name:
-                self.activate(original, name)
+                if not self.activate(original, name, wanted):
+                    self.active, self.sizes = None, None  # some of it may be done: the next picture goes in full
+                    return False
                 self.enabled = {name}
         except Exception:  # an answer lost or cut short included
             self.active, self.sizes = None, None
@@ -200,6 +207,7 @@ class PhotoDisplay:
         self.active = name
         self.turns += 1
         self.last_used[name] = self.turns
+        return True
 
     def show(self, original, name, image, digest):
         """Put a picture on the clock and make it the one shown; returns receipts for what was sent."""
@@ -210,9 +218,11 @@ class PhotoDisplay:
     def toggle(self, category, key, value, enabled):
         self.request("/" + category + "/toggle?" + urlencode({key: value, "state": int(enabled)}, quote_via=quote))
 
-    def activate(self, original, name=FILES[0]):
-        # Show only our current file, then select the photo theme; retain old files.
+    def activate(self, original, name=FILES[0], wanted=None):
+        # Show only our current file, then select the photo theme; retain old files. (`wanted`: see select.)
         current = self.capture()
+        if wanted is not None and not wanted():
+            return False
         enabled = {f['name']: f['enabled'] for f in current['files']}
         if not enabled.get(name):
             self.toggle("photo", "name", name, True)
@@ -222,10 +232,13 @@ class PhotoDisplay:
         if current['photo_interval'] != 10:
             self.request("/photo/interval?val=10")
         if not any(t['id'] == 2 and t['enabled'] for t in current['themes']):
+            if wanted is not None and not wanted():  # its file is on, but the album is not what the clock shows yet
+                return False
             self.toggle("theme", "id", 2, True)
         for t in current["themes"]:
             if t["id"] != 2 and t['enabled']:
                 self.toggle("theme", "id", t["id"], False)
+        return True
 
     def restore(self, original):
         for f in original["files"]:
@@ -284,15 +297,21 @@ class UltraDisplay(PhotoDisplay):
             raise ValueError("The clock did not keep the whole picture")
         return {"file": name, "status": status, "bytes": len(image)}
 
-    def activate(self, original, name=FILES[0]):
+    def activate(self, original, name=FILES[0], wanted=None):
         # Stop the slideshow so the user's own photos never rotate in, select the album theme, show ours.
-        # The image is chosen after the theme, as geekmagic-hacs does on the same firmware.
+        # The image is chosen after the theme, as geekmagic-hacs does on the same firmware. (`wanted`: see select;
+        # asked before the theme too, as the album can show the last file sent.)
         current = self.capture()
+        if wanted is not None and not wanted():
+            return False
         if current["autoplay"]:
             self.request(f"/set?i_i={int(current['i_i'])}&autoplay=0")
         if current["theme"] != self.PHOTO_THEME:
             self.request(f"/set?theme={self.PHOTO_THEME}")
+        if wanted is not None and not wanted():
+            return False
         self.request("/set?img=" + quote("/image/" + name, safe=""))
+        return True
 
     def restore(self, original):
         # There is no known way to read the previously shown image, so only the album settings and theme return.

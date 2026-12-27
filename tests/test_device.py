@@ -289,6 +289,27 @@ class SlotTests(unittest.TestCase):
             display.select(SD_PRO_BACKUP, slot)
             self.assertEqual(self.state["enabled"], {"tokentv.gif"})
 
+    def test_a_picture_no_longer_wanted_is_not_switched_on(self):
+        with serve(sd_pro_clock(self.state, self.calls)) as url:
+            display = PhotoDisplay(url)
+            slot, _ = display.put("tokentv.gif", b"GIF-A", "a")
+            start, asked = len(self.calls), []
+
+            def wanted():
+                asked.append(self.calls[-1])
+                return False
+            self.assertFalse(display.select(SD_PRO_BACKUP, slot, wanted=wanted))  # a full activation
+            self.assertEqual(asked, [("GET", "/photo/list")])  # asked after the album was read
+            self.assertFalse([path for _, path in self.calls[start:] if "toggle" in path])
+            self.assertIsNone(display.active)  # the next picture goes in full
+            self.show(display, b"GIF-B")
+            slot, _ = display.put("tokentv.gif", b"GIF-C", "c")
+            start, playing = len(self.calls), display.active
+            self.assertFalse(display.select(SD_PRO_BACKUP, slot, wanted=lambda: False))  # slot to slot
+            self.assertEqual((self.calls[start:], display.active, self.state["enabled"]), ([], playing, {playing}))
+            self.assertTrue(display.select(SD_PRO_BACKUP, slot, wanted=lambda: True))
+            self.assertEqual(self.state["enabled"], {slot})
+
     def test_a_clock_low_on_space_has_each_send_read_back_and_a_short_one_is_never_shown(self):
         self.state["total"] = self.state["base"] + 250000  # under the 300 kB kept free: sends are read back
         with serve(sd_pro_clock(self.state, self.calls)) as url:
@@ -538,6 +559,17 @@ class UltraTests(unittest.TestCase):
             self.assertEqual(self.state["files"], {"cat.jpg": b"CAT", "tokentv.jpg": b"EXACT-JPEG", "tokentv.gif": b"GIF89a-EXACT"})
             paths = [c[1] for c in self.calls]
             self.assertFalse(any(word in p for p in paths for word in ("delete", "clear", "reset", "reboot", "update")))
+
+    def test_a_picture_no_longer_wanted_is_not_shown_on_an_ultra(self):
+        for answers, expected in (([False], []),  # the album theme can show the last picture sent: not even that
+                                  ([True, False], ["/set?i_i=5&autoplay=0", "/set?theme=3"])):
+            with self.subTest(answers), serve(ultra_clock(self.state, self.calls)) as url:
+                self.state.update(theme=1, autoplay=1)
+                display, left = open_display(url), list(answers)
+                start = len(self.calls)
+                self.assertFalse(display.select(ULTRA_BACKUP, "tokentv.gif", wanted=lambda: left.pop(0)))
+                self.assertEqual([path for _, path in self.calls[start:] if path.startswith("/set")], expected)
+                self.assertIsNone(display.active)
 
     def test_new_ultra_without_app_json_is_backed_up_shown_and_left_on_the_album(self):
         # Seen on a new Ultra-V9.0.54 unit: /app.json is 404 until the theme is changed once.
