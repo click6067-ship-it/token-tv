@@ -1,15 +1,28 @@
+import hashlib
+import importlib.util
+import json
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import urlopen
+from token_tv.display import STYLES, has_reading, reading, render_page
 from token_tv.live import handler
 from token_tv.state import UsageStore
 from token_tv.web_assets import ASSETS
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
 from helpers import off_season, temp_dir
+
+ROOT = Path(__file__).resolve().parents[1]
+NODE = shutil.which('node')
 
 
 class WebAssetTests(unittest.TestCase):
@@ -91,6 +104,140 @@ class ThemesEndpointTests(unittest.TestCase):
         for style, path in display['frames'].items():  # the fresh faces stay where issues #1-#6 link them
             self.assertRegex(path, r'^/frames/[a-z-]+\.(jpg|gif)$')
             self.assertTrue((out / path.lstrip('/')).is_file(), path)
+
+
+# The demo page's own app.js in Node, on a stand-in page: no browser, no network, no timers. The page opens on a
+# built demo's files; then the Sample reading is picked as a visitor picks it, and the preview's picture is read.
+# The stand-in has what app.js uses on the demo page; a browser feature it starts to use is added here.
+PICKS = r"""
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const [app, site] = process.argv.slice(-2);
+class Element {
+  constructor(selector = '') {
+    this.selector = selector; this.listeners = {}; this.attributes = {};
+    this.dataset = {}; this.options = []; this.value = '';
+    this.style = {setProperty() {}, removeProperty() {}};
+    this.classList = {add() {}, remove() {}, toggle() {}, contains: () => false};
+  }
+  append() {} prepend() {} replaceChildren() {} remove() {} focus() {} scrollIntoView() {}
+  addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener) }
+  appendChild(node) { return node }
+  insertBefore(node) { return node }
+  setAttribute(name, value) { this.attributes[name] = String(value) }
+  getAttribute(name) { return this.attributes[name] ?? null }
+  hasAttribute(name) { return name in this.attributes }
+  removeAttribute(name) { delete this.attributes[name] }
+  toggleAttribute(name, on = !this.hasAttribute(name)) {
+    on ? this.setAttribute(name, '') : this.removeAttribute(name); return on;
+  }
+  get src() { return this.getAttribute('src') ?? '' }  // as in a browser, these are their attributes
+  set src(url) { this.setAttribute('src', url) }
+  get hidden() { return this.hasAttribute('hidden') }
+  set hidden(on) { this.toggleAttribute('hidden', Boolean(on)) }
+  get disabled() { return this.hasAttribute('disabled') }
+  set disabled(on) { this.toggleAttribute('disabled', Boolean(on)) }
+  querySelector() { return new Element() }
+  querySelectorAll() { return [] }
+}
+const found = {}, errors = [];
+const document = {
+  documentElement: new Element(), body: new Element(), activeElement: null,
+  querySelector: selector => found[selector] ??= new Element(selector), querySelectorAll: () => [],
+  getElementById: id => document.querySelector('#' + id),
+  createElement: () => new Element(), createElementNS: () => new Element(), createDocumentFragment: () => new Element(),
+};
+document.documentElement.setAttribute('data-demo', '');
+const fetch = async url => {  // the built site, served as a static host serves it
+  const file = path.join(site, String(url).split('?')[0]);
+  if (!fs.statSync(file, {throwIfNoEntry: false})?.isFile()) return {ok: false, status: 404};
+  const body = fs.readFileSync(file, 'utf8');
+  return {ok: true, status: 200, json: async () => JSON.parse(body), text: async () => body};
+};
+const change = element => {  // as a visitor's pick: to the onchange handler and every change listener
+  if (element.disabled || element.hidden) throw Error(element.selector + ' cannot be picked');
+  const heard = [element.onchange, ...(element.listeners.change || [])].filter(f => typeof f === 'function');
+  if (!heard.length) throw Error('nothing listens to ' + element.selector);
+  for (const listener of heard) listener.call(element, {type: 'change', target: element, currentTarget: element});
+};
+process.on('unhandledRejection', error => errors.push(String(error)));
+vm.runInContext(fs.readFileSync(app, 'utf8'), vm.createContext({document, fetch, navigator: {},
+  console: new console.Console(process.stderr),  // the page's own lines stay out of the answer below
+  setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {}}));
+setImmediate(() => {  // the page has read the demo's files by now
+  const frame = document.querySelector('#frame'), pick = document.querySelector('#demo-state');
+  const shown = {opened: frame.src, picked: []};
+  for (const state of ['old', 'missing', 'fresh', 'missing']) {
+    pick.value = state; change(pick); shown.picked.push([state, frame.src]);
+  }
+  const face = document.querySelector('#clock-style');
+  face.value = 'pixel';
+  try { change(face) } catch (error) { errors.push(String(error)) }
+  console.log(JSON.stringify({...shown, face: frame.src, errors}));
+});
+"""
+
+
+class DemoStateTests(unittest.TestCase):
+    """The demo's Sample reading switch (#15) shows the face in the preview with a fresh reading, the same reading OLD,
+    or none. Every face has its own picture of each, and picking one shows it at once."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('build_demo', ROOT / 'scripts' / 'build_demo.py')
+        cls.demo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.demo)
+        cls.now = time.mktime((2026, 11, 18, 12, 0, 0, 0, 0, -1))  # one instant out of season: only the reading changes
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(folder.cleanup)
+        cls.site = Path(folder.name) / 'site'
+        with mock.patch('time.time', return_value=cls.now):  # Arcade and Space move with the clock
+            cls.demo.build(cls.site, 'https://example.com')
+            cls.drawn = {state: {style: render_page(rows, style=style) for style in STYLES}
+                         for state, rows in cls.demo.demo_payloads(cls.now).items()}  # each reading drawn by itself
+        cls.display = json.loads((cls.site / 'demo-display.json').read_text(encoding='utf-8'))
+
+    def test_every_face_has_its_own_picture_of_each_reading(self):
+        readings = self.demo.demo_payloads(self.now)
+        for key, fresh in readings['fresh']['accounts'].items():
+            old, missing = readings['old']['accounts'][key], readings['missing']['accounts'][key]
+            self.assertTrue(has_reading(fresh) and not reading(fresh)[2], key)  # fresh: a reading, not OLD
+            self.assertEqual(old['windows'], fresh['windows'], key)  # OLD keeps every number,
+            self.assertTrue(has_reading(old) and all(reading(old, w)[2] for w in old['windows']), key)  # each marked
+            self.assertEqual(missing['windows'], [], key)  # and the missing one has none, not even a 0
+        html = (self.site / 'index.html').read_text(encoding='utf-8')
+        switch = re.search(r'<select[^>]*\bid="demo-state".*?</select>', html, re.S)
+        self.assertIsNotNone(switch, 'no Sample reading select on the demo page')
+        choices = re.findall(r'<option value="([^"]+)"', switch.group(0))
+        self.assertIsNone(re.search(r'<(?:select|option)\b[^>]*\sdisabled(?=[\s=>/])', switch.group(0)),
+                          'a reading the page offers cannot be picked')
+        self.assertEqual(choices[:1], ['fresh'])  # shown until one is picked, as the preview opens on fresh
+        self.assertEqual(choices, self.display['states'])  # what the page offers,
+        self.assertEqual(set(self.display['state_frames']), set(choices))  # and a set of pictures for each
+
+        def digest(image):
+            return hashlib.sha256(image).hexdigest()[:12]
+        for style in STYLES:
+            with self.subTest(face=style):
+                files = [digest((self.site / self.display['state_frames'][state][style].lstrip('/')).read_bytes())
+                         for state in choices]
+                self.assertEqual(files, [digest(self.drawn[state][style]) for state in choices])  # each reading's own,
+                self.assertEqual(len(set(files)), 3)  # and three different pictures
+
+    @unittest.skipUnless(NODE, 'needs Node')
+    def test_picking_a_reading_shows_its_picture_at_once(self):
+        script = temp_dir(self) / 'picks.js'
+        script.write_text(PICKS, encoding='utf-8')
+        done = subprocess.run([NODE, str(script), str(ROOT / 'token_tv' / 'web' / 'app.js'), str(self.site)],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        shown = json.loads(done.stdout)
+        frames, face = self.display['state_frames'], self.display['style']  # the face the demo opens on
+        picked, errors = shown['picked'], shown['errors']  # [reading, picture] right after each pick; what the page threw
+        self.assertEqual(shown['opened'], frames['fresh'][face], errors)  # it opens on the fresh reading;
+        self.assertEqual({state for state, _ in picked}, set(frames), errors)  # every reading picked in turn
+        self.assertEqual(picked, [[state, frames[state][face]] for state, _ in picked], errors)  # shows its own,
+        self.assertEqual(shown['face'], frames['missing']['pixel'], errors)  # another face keeps the reading picked,
+        self.assertEqual(errors, [])  # and the page threw nothing
 
 
 class GalleryTests(unittest.TestCase):
