@@ -53,9 +53,23 @@ def image_data(image, bits):
     return data[at:end + 1]
 
 
-def encode(frames, durations):
+def _split(shown, blank, longest):
+    """`shown` with every picture that stays over `longest` ms in shorter frames: itself, then one-pixel frames that
+    change nothing (about 30 bytes each)."""
+    parts = []
+    for box, part, ms in shown:
+        count = max(1, -(-ms // longest))
+        ends = [round(ms * n / count / 10) * 10 for n in range(count + 1)]
+        parts.append([box, part, ends[1]])
+        for n in range(1, count):
+            still = part.crop((0, 0, 1, 1)) if blank is None else Image.new('P', (1, 1), blank)
+            parts.append([(box[0], box[1], box[0] + 1, box[1] + 1), still, ends[n + 1] - ends[n]])
+    return parts
+
+
+def encode(frames, durations, longest=None):
     """A looping GIF of P frames that share one palette; `durations` in milliseconds. A frame equal to the one
-    before only lengthens it."""
+    before only lengthens it. With `longest`, no frame stays longer than that many ms (_split)."""
     palette = list(frames[0].getpalette()[:768])
     colours = len(palette) // 3
     clear = colours if colours < 256 else None  # an index of its own for 'unchanged'
@@ -78,6 +92,8 @@ def encode(frames, durations):
                 part = Image.composite(part, Image.new('P', part.size, clear), changed.crop(box))
             shown.append([box, part, ms])
         previous = frame
+    if longest:
+        shown = _split(shown, clear, longest)
     out = [b'GIF89a', struct.pack('<HHBBB', width, height, 0xF0 | (bits - 1), 0, 0), bytes(table),
            b'\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00']  # loop forever
     for n, (box, part, ms) in enumerate(shown):

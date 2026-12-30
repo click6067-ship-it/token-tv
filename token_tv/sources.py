@@ -125,7 +125,13 @@ class RPC:
 
 def load_config(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if set(data) - {"accounts", "device_url", "poll_seconds", "font", "display_style", "update_check", "device_frame_ms"}:
+    if not isinstance(data, dict):
+        raise ValueError("The configuration is an object")
+    accounts = data.get("accounts", [])
+    if not isinstance(accounts, list) or not all(isinstance(account, dict) for account in accounts):
+        raise ValueError("accounts is a list of objects")
+    if set(data) - {"accounts", "device_url", "poll_seconds", "font", "display_style", "update_check", "device_frame_ms",
+                     "session_screens"}:
         raise ValueError("Unsupported configuration field")
     if not isinstance(data.get("update_check", True), bool):
         raise ValueError("update_check is true or false")
@@ -137,7 +143,7 @@ def load_config(path):
     seen = set()
     allowed = {"key", "alias", "provider", "source_home", "email", "snapshot_file", "fallback_snapshot_file", "refresh_with_cli",
                "codexbar_command", "codexbar_url", "codexbar_source", "codexbar_provider"}
-    for account in data.get("accounts", []):
+    for account in accounts:
         if set(account) - allowed:
             raise ValueError("Only credential-free account metadata is allowed")
         if account.get("provider") == "gemini":  # one Google pet now, Anti; an old Gemini account still reads Gemini
