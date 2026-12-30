@@ -3,7 +3,8 @@
 Claude Code writes every session to <home>/projects/<project>/<session>.jsonl, one JSON object a line. TokenTV only
 reads those files, to draw a picture for the clock; it never writes them and reads nothing else in the home folder.
 The task list comes from the two tools that keep one: the desktop app's `update_plan` and the terminal's
-`TaskCreate` / `TaskUpdate`.
+`TaskCreate` / `TaskUpdate`. On newer models the terminal keeps no list by default: a session without one goes by its
+turn (open, stopped or over) and what Claude last said.
 """
 import dataclasses
 import json
@@ -32,6 +33,9 @@ class SessionLog:
     turn_ended: bool
     tool_running: bool = False  # a tool call (a build, a subagent) has not answered yet
     unfinished: bool = False  # its turn ended with work left: the user stopped it, or it waits for the user
+    turned: bool = False  # a turn has begun: a request, or Claude at work
+    said: str | None = None  # the start of what Claude last said in this turn, in one line
+    headless: bool = False  # run by a program (`claude -p`, the Agent SDK), not by someone at a prompt
 
 
 def _when(text):
@@ -145,6 +149,22 @@ def _interrupt(content):
     return any(t.strip().startswith('[Request interrupted') for t in _texts(content))
 
 
+SAID_KEPT = 200  # characters of a message kept: the screen has room for fewer
+_LINK = re.compile(r'!?\[([^\]\n]*)\]\([^)\s]*\)')
+_MARKS = re.compile(r'\*\*|`|^[ \t]*(?:#{1,6}|>)[ \t]+', re.M)  # Markdown the clock cannot draw
+
+
+def _plain(text):
+    """The start of a message in one line, without its Markdown marks (a link leaves its words)."""
+    text = str(text)[:10 * SAID_KEPT]
+    return ' '.join(_MARKS.sub('', _LINK.sub(r'\1', text)).split())[:SAID_KEPT]
+
+
+def _folder(path):
+    """The last folder of `path`, written the Windows way or not."""
+    return re.split(r'[\\/]', str(path).rstrip('\\/'))[-1]
+
+
 class _Transcript:
     """What one history file says so far. Read on from where the last read stopped (`read_on`): Claude Code only adds
     lines, so a long history costs its new lines, not the whole file again."""
@@ -155,6 +175,9 @@ class _Transcript:
         self.plan, self.tools, self.last = _Plan(), _TaskTools(), None  # last: which list changed last
         self.hidden = False  # a finished list a new request put away (its tasks kept, should one open again)
         self.title, self.activity, self.turn_ended = None, None, False
+        self.app_title = None  # the name the app gave the session, until the user gives it one
+        self.folder = None  # the folder it started in
+        self.turned, self.said, self.headless = False, None, False  # (SessionLog's)
         self.running = set()  # tool_use ids still working (no result yet)
         self.asked = False  # the app's wrap_up said the turn waits for the user
         self.stopped = False  # the user stopped the turn: it ended there, its step not done
@@ -173,33 +196,53 @@ class _Transcript:
         if kind == 'custom-title' and entry.get('customTitle'):
             self.title = str(entry['customTitle'])
             return
+        if kind == 'ai-title' and entry.get('aiTitle'):
+            self.app_title = str(entry['aiTitle'])
+            return
         if kind not in ('assistant', 'user'):
             return
         message = entry.get('message') if isinstance(entry.get('message'), dict) else {}
         raw = message.get('content')
         content = raw if isinstance(raw, list) else []
         said = raw if isinstance(raw, str) else content
+        if self.folder is None and entry.get('cwd'):
+            self.folder = _folder(entry['cwd']) or None
+        if str(entry.get('entrypoint') or '').startswith('sdk-'):
+            self.headless = True
+        # What the app writes in Claude's name: an API error, which ends the turn, or the end of one with no reply (it
+        # needed none, or was cut off when the session was closed). Not Claude at work, and only an error is news.
+        by_app = kind == 'assistant' and message.get('model') == '<synthetic>'
+        error = by_app and bool(entry.get('isApiErrorMessage'))
         # Only Claude going on or a new request opens a turn that ended: a late tool result or a note of the app's
         # after it changes nothing, and is no news of the session either (its minutes on the clock run on).
         idle = self.turn_ended and kind == 'user' and not _interrupt(said) and not _prompt(entry, said)
         when = _when(entry.get('timestamp'))
-        if when is not None and not idle:
+        if when is not None and not idle and (error or not by_app):
             self.activity = when if self.activity is None else max(self.activity, when)
-        if kind == 'assistant':
+        if by_app:
+            if error or not self.turn_ended and message.get('stop_reason') != 'end_turn':
+                self.stopped = True
+            self.turn_ended = True
+            self.running.clear()
+        elif kind == 'assistant' and not entry.get('isSidechain'):  # (a subagent's turn is not the session's)
             ended = message.get('stop_reason') == 'end_turn'
             if self.turn_ended and not ended:  # a new turn without a request (a task's news, say)
                 self.asked = False
             self.turn_ended, self.stopped = ended, False
-        elif _interrupt(said):
+        elif kind == 'user' and _interrupt(said):
             self.turn_ended = self.stopped = True
             self.running.clear()  # a tool stopped with it never answers
         elif _prompt(entry, said):
             over = self.finished()  # before this request opens the turn again
             self.turn_ended = self.stopped = self.asked = False
+            self.turned, self.said = True, None  # (what it said was about the request before)
             self.running.clear()
             listed = self.chosen()
             if over or listed and all(t[1] == 'completed' for t in listed):  # a new request: that list is over, out of sight
                 self.hidden = True
+        if kind == 'assistant' and not entry.get('isSidechain') and (error or not by_app):
+            self.turned = True
+            self.said = next(filter(None, map(_plain, reversed(_texts(content)))), self.said)
         for block in content:
             if not isinstance(block, dict):
                 continue
@@ -233,10 +276,12 @@ class _Transcript:
     def log(self):
         over = self.finished()
         tasks = () if self.hidden else tuple(Task(t, 'completed' if over else s) for t, s in self.chosen())
-        return SessionLog(path=str(self.path), project=self.path.parent.name, title=self.title,
+        return SessionLog(path=str(self.path), project=self.folder or self.path.parent.name,
+                          title=self.title or self.app_title,
                           tasks=tasks, last_activity=self.activity,
                           turn_ended=self.turn_ended, tool_running=bool(self.running) and not self.turn_ended,
-                          unfinished=self.turn_ended and (self.stopped or self.asked))
+                          unfinished=self.turn_ended and (self.stopped or self.asked),
+                          turned=self.turned, said=self.said, headless=self.headless)
 
 
 def read_on(transcript, path):
@@ -295,14 +340,18 @@ class Session:
     tasks: tuple[Task, ...]
     state: str  # 'working', 'stopped' or 'done'
     last_activity: float
+    project: str = ''  # the folder it works in
+    said: str | None = None  # with no task list: what Claude last said, if anything yet
 
 
 def classify(log, now):
-    """The session worth a screen that `log` is at `now`, or None: no task list, or quiet too long."""
-    if not log.tasks or log.last_activity is None:
+    """The session worth a screen that `log` is at `now`, or None: quiet too long, or no task list and no turn yet (or
+    a program's own run, `claude -p`: one with a list only). With no list, a turn that ended is a session done."""
+    if log.last_activity is None or not log.tasks and (log.headless or not log.turned):
         return None
     quiet = now - log.last_activity
-    if all(t.status == 'completed' for t in log.tasks) and not log.unfinished:
+    over = all(t.status == 'completed' for t in log.tasks) if log.tasks else log.turn_ended
+    if over and not log.unfinished:
         state = 'done' if quiet <= DONE_KEEP else None
     elif not log.turn_ended and (quiet <= IDLE_STOP or log.tool_running and quiet <= TOOL_KEEP):
         state = 'working'
@@ -311,7 +360,7 @@ def classify(log, now):
     if state is None:
         return None
     return Session(key=log.path, title=log.title or log.project, tasks=log.tasks, state=state,
-                   last_activity=log.last_activity)
+                   last_activity=log.last_activity, project=log.project, said=None if log.tasks else log.said)
 
 
 def select(sessions, limit=MAX_SESSIONS):

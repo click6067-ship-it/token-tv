@@ -233,6 +233,20 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(screen_times(shown)[-1], 6000)
         self.assertEqual(sum(gif_delays(shown)), sum(gif_delays(face)) + 6000)
 
+    def test_a_session_with_no_task_list_gets_a_screen(self):
+        path = history(self.home, time.time() - 30)
+        stamp = datetime.fromtimestamp(time.time() - 30, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+        path.write_text(json.dumps({'type': 'assistant', 'timestamp': stamp, 'cwd': '/home/sample/web-shop',
+                                    'message': {'role': 'assistant', 'stop_reason': 'tool_use',
+                                                'content': [{'type': 'text', 'text': 'Reading the code'}]}}) + '\n',
+                        encoding='utf-8')
+        rig = Rig(self, model='ultra')
+        face = rig.showing()[0]
+        self.switch_on(rig)
+        rig.clock.advance(3 * rig.loop(face))
+        rig.clock.settle()
+        self.assertEqual(sum(gif_delays(rig.showing()[0])), sum(gif_delays(face)) + 6000)
+
     def test_the_same_screens_are_not_sent_again(self):
         history(self.home, time.time() - 30)
         rig = Rig(self, model='ultra')
