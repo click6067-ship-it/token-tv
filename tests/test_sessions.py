@@ -376,6 +376,44 @@ class ParseTranscriptTests(unittest.TestCase):
                                     says('Found it', at=2, stop='end_turn', isSidechain=True)),
                          ('working', 'Asking a helper', ()))  # the helper's turn ended, not the session's
 
+    def test_a_subagents_lines_say_only_that_an_open_turn_goes_on(self):
+        answered = [prompt(), says('All done', at=1, stop='end_turn')]
+        self.assertIsNone(self.state(*answered, says('Found it', at=700, isSidechain=True), at=701))  # not back again
+        asked = [prompt(), says('Asking a helper', at=1)]
+        limit = app_says("You've hit your limit", at=2, isSidechain=True, isApiErrorMessage=True)
+        self.assertEqual(self.state(*asked, limit, at=5), ('working', 'Asking a helper', ()))
+        self.assertEqual(self.state(*asked, says('Looking', at=800, isSidechain=True), at=805),
+                         ('working', 'Asking a helper', ()))
+        listed = plan(at=1, items=items(('Ours', 'in_progress'), ('Next', 'pending')))
+        own = dict(plan(at=2, items=items(('Its own', 'completed'))), isSidechain=True)
+        self.assertEqual([t.title for t in self.state(prompt(), listed, own, at=5)[2]], ['Ours', 'Next'])
+
+    def test_a_question_or_a_plan_to_approve_stops_the_session_until_the_user_answers(self):
+        for tool in ('AskUserQuestion', 'ExitPlanMode'):
+            with self.subTest(tool):
+                call, use_id = assistant(tool, at=2)
+                asked = [prompt(), says('Two ways to do this', at=1), call]
+                self.assertEqual(self.state(*asked, at=5), ('stopped', 'Two ways to do this', ()))  # at once
+                self.assertIsNone(self.state(*asked, at=2 + 901))
+                self.assertEqual(self.state(*asked, result(use_id, at=300), at=305), ('working', 'Two ways to do this', ()))
+                self.assertEqual(self.state(*asked, prompt('Neither', at=300), at=305), ('working', None, ()))
+                self.assertEqual(self.state(*asked, says('Never mind', at=9, stop='end_turn')), ('done', 'Never mind', ()))
+                listed = plan(at=1, items=items(('A', 'completed'), ('B', 'completed')))
+                self.assertEqual(self.state(prompt(), listed, call, at=5)[0], 'stopped')  # all done, but it asks
+
+    def test_a_question_whose_answer_never_came_holds_nothing_back(self):
+        def part(entry, response):  # a line of the response `response`: its text and its calls are lines of their own
+            entry['message']['id'] = response
+            return entry
+        call = assistant('ExitPlanMode', at=2)[0]
+        dropped = [prompt(), call, says('Never mind', at=9, stop='end_turn')]
+        self.assertEqual(self.state(*dropped, says('Checking the report', at=605), at=610),
+                         ('working', 'Checking the report', ()))
+        asked = [prompt(), part(says('Two ways', at=1), 'msg_1'), part(assistant('AskUserQuestion', at=2)[0], 'msg_1'),
+                 part(assistant('Bash', at=2, command='make')[0], 'msg_1')]
+        self.assertEqual(self.state(*asked, at=5), ('stopped', 'Two ways', ()))  # a command beside it changes nothing
+        self.assertEqual(self.state(*asked, part(says('Going on', at=4), 'msg_2'), at=5), ('working', 'Going on', ()))
+
     def test_a_program_that_runs_claude_gets_a_screen_only_with_a_list(self):
         for entrypoint in ('sdk-cli', 'sdk-ts', 'sdk-py'):  # `claude -p` and the Agent SDK
             with self.subTest(entrypoint):

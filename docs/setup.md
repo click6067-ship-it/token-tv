@@ -124,9 +124,10 @@ the session doing something. One with tasks left whose turn ended, or that has s
 a permission prompt, say), counts as stopped: a red `STOPPED`
 band with how long ago, first in the loop and ten seconds on screen instead of six, for up to fifteen minutes after it
 last did something. A turn that ends on its last step finished it, or with no list any turn that ends, unless it said it
-waits for you; one you stop, or that ends on an error (a usage limit, say), is stopped at once, until you or Claude go
-on. A finished one says `DONE` for ten minutes, until a new request starts: words or an image you send, not the
-notes the app adds on its own. Three sessions at most;
+waits for you; one you stop, that ends on an error (a usage limit, say), or that waits at a question menu or a plan to
+approve is stopped at once, until you or Claude go on. A finished one says `DONE` for ten minutes, until a new request
+starts: words or an image you send, not the notes the app adds on its own.
+Three sessions at most;
 the face alone when there are none. Times move in ten-minute steps, so time passing alone sends the clock nothing. A
 raised hand or another moment of an agent's goes on at once, not after the session screens. Switching them off drops
 a loop with them that waits for its turn. When TokenTV finds the clock by searching the network (at a new address, or

@@ -36,6 +36,7 @@ class SessionLog:
     turned: bool = False  # a turn has begun: a request, or Claude at work
     said: str | None = None  # the start of what Claude last said in this turn, in one line
     headless: bool = False  # run by a program (`claude -p`, the Agent SDK), not by someone at a prompt
+    waiting: bool = False  # a question or a plan of Claude's waits for the user's answer: nothing moves until then
 
 
 def _when(text):
@@ -179,6 +180,8 @@ class _Transcript:
         self.folder = None  # the folder it started in
         self.turned, self.said, self.headless = False, None, False  # (SessionLog's)
         self.running = set()  # tool_use ids still working (no result yet)
+        self.waiting = set()  # tool_use ids of WAITS_FOR_USER calls the user has not answered yet
+        self.response = None  # the id of Claude's last response (its text and its calls come as lines of their own)
         self.asked = False  # the app's wrap_up said the turn waits for the user
         self.stopped = False  # the user stopped the turn: it ended there, its step not done
 
@@ -191,6 +194,11 @@ class _Transcript:
         return (self.turn_ended and self.last == 'plan' and not self.asked and not self.stopped
                 and bool(self.plan.tasks) and all(t[1] != 'pending' for t in self.plan.tasks))
 
+    def _news(self, entry):
+        when = _when(entry.get('timestamp'))
+        if when is not None:
+            self.activity = when if self.activity is None else max(self.activity, when)
+
     def take(self, entry):
         kind = entry.get('type')
         if kind == 'custom-title' and entry.get('customTitle'):
@@ -200,6 +208,10 @@ class _Transcript:
             self.app_title = str(entry['aiTitle'])
             return
         if kind not in ('assistant', 'user'):
+            return
+        if entry.get('isSidechain'):  # a subagent's line (older versions keep them in this file): it shows that a turn
+            if not self.turn_ended:  # still open goes on, and says nothing else about the session
+                self._news(entry)
             return
         message = entry.get('message') if isinstance(entry.get('message'), dict) else {}
         raw = message.get('content')
@@ -216,31 +228,36 @@ class _Transcript:
         # Only Claude going on or a new request opens a turn that ended: a late tool result or a note of the app's
         # after it changes nothing, and is no news of the session either (its minutes on the clock run on).
         idle = self.turn_ended and kind == 'user' and not _interrupt(said) and not _prompt(entry, said)
-        when = _when(entry.get('timestamp'))
-        if when is not None and not idle and (error or not by_app):
-            self.activity = when if self.activity is None else max(self.activity, when)
+        if not idle and (error or not by_app):
+            self._news(entry)
         if by_app:
             if error or not self.turn_ended and message.get('stop_reason') != 'end_turn':
                 self.stopped = True
             self.turn_ended = True
             self.running.clear()
-        elif kind == 'assistant' and not entry.get('isSidechain'):  # (a subagent's turn is not the session's)
+            self.waiting.clear()
+        elif kind == 'assistant':
             ended = message.get('stop_reason') == 'end_turn'
             if self.turn_ended and not ended:  # a new turn without a request (a task's news, say)
                 self.asked = False
             self.turn_ended, self.stopped = ended, False
+            if ended or message.get('id') != self.response:  # Claude went on: what it asked before is settled
+                self.waiting.clear()
+            self.response = message.get('id')
         elif kind == 'user' and _interrupt(said):
             self.turn_ended = self.stopped = True
             self.running.clear()  # a tool stopped with it never answers
+            self.waiting.clear()
         elif _prompt(entry, said):
             over = self.finished()  # before this request opens the turn again
             self.turn_ended = self.stopped = self.asked = False
             self.turned, self.said = True, None  # (what it said was about the request before)
             self.running.clear()
+            self.waiting.clear()
             listed = self.chosen()
             if over or listed and all(t[1] == 'completed' for t in listed):  # a new request: that list is over, out of sight
                 self.hidden = True
-        if kind == 'assistant' and not entry.get('isSidechain') and (error or not by_app):
+        if kind == 'assistant' and (error or not by_app):
             self.turned = True
             self.said = next(filter(None, map(_plain, reversed(_texts(content)))), self.said)
         for block in content:
@@ -251,8 +268,7 @@ class _Transcript:
                 data = data if isinstance(data, dict) else {}
                 if not isinstance(use_id, str):  # not a call this reader can follow
                     continue
-                if name not in WAITS_FOR_USER:
-                    self.running.add(use_id)
+                (self.waiting if name in WAITS_FOR_USER else self.running).add(use_id)
                 if name.endswith('update_plan') and self.plan.apply(data):
                     self.last, self.hidden = 'plan', False
                 elif name.endswith('wrap_up'):
@@ -266,6 +282,7 @@ class _Transcript:
                 if not isinstance(use_id, str):
                     continue
                 self.running.discard(use_id)
+                self.waiting.discard(use_id)
                 result = entry.get('toolUseResult')
                 if isinstance(result, dict) and self.tools.created(use_id, result.get('task')):
                     self.last, self.hidden = 'tools', False
@@ -281,6 +298,7 @@ class _Transcript:
                           tasks=tasks, last_activity=self.activity,
                           turn_ended=self.turn_ended, tool_running=bool(self.running) and not self.turn_ended,
                           unfinished=self.turn_ended and (self.stopped or self.asked),
+                          waiting=bool(self.waiting),
                           turned=self.turned, said=self.said, headless=self.headless)
 
 
@@ -351,9 +369,9 @@ def classify(log, now):
         return None
     quiet = now - log.last_activity
     over = all(t.status == 'completed' for t in log.tasks) if log.tasks else log.turn_ended
-    if over and not log.unfinished:
+    if over and not log.unfinished and not log.waiting:
         state = 'done' if quiet <= DONE_KEEP else None
-    elif not log.turn_ended and (quiet <= IDLE_STOP or log.tool_running and quiet <= TOOL_KEEP):
+    elif not log.turn_ended and not log.waiting and (quiet <= IDLE_STOP or log.tool_running and quiet <= TOOL_KEEP):
         state = 'working'
     else:
         state = 'stopped' if quiet <= STOPPED_KEEP else None
