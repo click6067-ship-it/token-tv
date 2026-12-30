@@ -401,7 +401,7 @@ def session_choice(value):
 
 
 FOUND_NOTE = ('Working sessions went off: TokenTV found this clock by searching the network. '
-              'Turn them on again to send task titles to it.')
+              'Turn them on again to send task titles and messages to it.')
 
 
 class DisplayPreferences:
@@ -564,8 +564,8 @@ class DisplayPreferences:
 
     def set_device(self, url, found=False):
         """The clock moved to `url` (the router gave it a new address): kept in the config from now on. One `found` by
-        searching the network may not be the owner's: the session screens go off, so no task title goes to it until
-        they are turned on again. When it cannot be saved it raises, and nothing changes."""
+        searching the network may not be the owner's: the session screens go off, so no task title or message goes
+        to it until they are turned on again. When it cannot be saved it raises, and nothing changes."""
         with self.lock:
             updated = dict(load_config(self.path), device_url=url)
             running = found and self.sessions['enabled']

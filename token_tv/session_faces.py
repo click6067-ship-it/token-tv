@@ -1,8 +1,9 @@
 """The session screens: one 240x240 picture per Claude Code session at work, in the List or the Mascot style.
 
 A screen says, from across a desk, whether a session is moving, done or stuck: its name, how many of its tasks are
-done, what it is doing and what is left. A stopped one (tasks left, nothing happening) gets a red band. Durations
-move in ten-minute steps (sessions.elapsed_label), so time passing alone changes no picture sooner.
+done, what it is doing and what is left; with no task list, what Claude last said. A stopped one (work left, nothing
+happening) gets a red band. Durations move in ten-minute steps (sessions.elapsed_label), so time passing alone changes
+no picture sooner.
 """
 import functools
 import io
@@ -268,7 +269,64 @@ def _render_mascot(session, position, total, now, held=False):
     return cv.finish()
 
 
+def _headline(session):
+    """(label, text) of a session with no task list: how it stands and what Claude last said."""
+    if session.state == 'working':
+        return 'NOW', session.said or 'Working on it'
+    if session.state == 'done':
+        return 'DONE', session.said or 'Its turn is over'
+    return 'LAST SAID', session.said or 'Nothing yet'
+
+
+def _bubble(draw, x, y):
+    """A 12x12 speech bubble at (x, y), before what Claude says."""
+    draw.rounded_rectangle((x, y, x + 12, y + 8), radius=3, outline=ACCENT, width=1)
+    draw.polygon(((x + 3, y + 8), (x + 3, y + 12), (x + 7, y + 8)), fill=ACCENT)
+
+
+def _render_message_list(session, position, total, now, held=False):
+    cv = Canvas(BACKGROUND)
+    y = _top(cv, session, now)
+    cv.draw.rectangle((0, y, 239, y + 31), fill='#1f1512')
+    cv.draw.line((0, y + 31, 239, y + 31), fill='#5c3a2e')
+    cv.text((7, y + 2), *_fit(cv.draw, session.title, _text(28), 226), INK)
+    y += 40
+    if session.project and session.project != session.title:
+        cv.text((7, y - 5), *_fit(cv.draw, session.project, _text(20), 226), DIM)
+        y += 22
+    label, text = _headline(session)
+    cv.text((7, y), label, _pixel(10), ACCENT)
+    _bubble(cv.draw, 8, y + 22)
+    lines, font = _wrap(cv.draw, text, _text(30), 206, (FOOT - y - 13) // 25)
+    for n, line in enumerate(lines):
+        cv.text((27, y + 13 + n * 25), line, font, CURRENT)
+    _footer(cv, session, position, total, now, held)
+    return cv.finish()
+
+
+def _render_message_mascot(session, position, total, now, held=False):
+    cv = Canvas(BACKGROUND)
+    y = _top(cv, session, now)
+    place_bot(cv.ink, bot_sprite('claude', 56, 44), (6, y + 6, 56, 44))
+    title, font = _wrap(cv.draw, session.title, _text(24), 166, 2)
+    for n, line in enumerate(title):
+        cv.text((68, y + 2 + n * 20), line, font, INK)
+    if session.project and session.project != session.title:
+        cv.text((68, y + 44), *_fit(cv.draw, session.project, _text(20), 166), DIM)
+    box_top = y + 68
+    label, text = _headline(session)
+    lines, font = _wrap(cv.draw, text, _text(30), 216, (FOOT - 6 - box_top - 24) // 25)
+    box_bottom = box_top + 24 + 25 * len(lines)
+    cv.draw.rounded_rectangle((5, box_top, 234, box_bottom), radius=5, fill='#15161b', outline='#33363d')
+    cv.text((13, box_top + 7), label, _pixel(10), ACCENT)
+    for n, line in enumerate(lines):
+        cv.text((13, box_top + 19 + n * 25), line, font, CURRENT)
+    _footer(cv, session, position, total, now, held)
+    return cv.finish()
+
+
 RENDERERS = {'list': _render_list, 'mascot': _render_mascot}
+MESSAGE_RENDERERS = {'list': _render_message_list, 'mascot': _render_message_mascot}  # a session with no task list
 
 
 def render_session(session, style, position, total, now, held=False):
@@ -276,7 +334,7 @@ def render_session(session, style, position, total, now, held=False):
     screen 1), or held on the clock (`held`: HOLD in place of the numbers)."""
     if style not in RENDERERS:
         raise ValueError('Unknown session screen style')
-    return RENDERERS[style](session, position, total, now, held)
+    return (RENDERERS if session.tasks else MESSAGE_RENDERERS)[style](session, position, total, now, held)
 
 
 FACE_STILL_MS = 6000  # a still face's turn in the loop

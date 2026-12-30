@@ -26,6 +26,18 @@ def session(state, at=NOW - 60, title='Migrate payments API', tasks=TASKS, key='
     return Session(key=key, title=title, tasks=tuple(Task(t, s) for t, s in tasks), state=state, last_activity=at)
 
 
+def telling(state, said='The import is twice as fast now', at=NOW - 60, title='Speed up the import', key='k'):
+    """A session with no task list: what Claude last said."""
+    return Session(key=key, title=title, tasks=(), state=state, last_activity=at, project='web-shop', said=said)
+
+
+def drawn_text(session, style):
+    """Every text of the screen, in the order drawn."""
+    with mock.patch.object(session_faces.Canvas, 'text', autospec=True, side_effect=session_faces.Canvas.text) as said:
+        render_session(session, style, 1, 2, NOW)
+    return [call.args[2] for call in said.call_args_list]
+
+
 def red_band(image):
     return sum(1 for x in range(240) for y in range(14)
                if image.getpixel((x, y))[0] > 180 and image.getpixel((x, y))[1] < 80 and image.getpixel((x, y))[2] < 80)
@@ -109,6 +121,41 @@ class RenderSessionTests(unittest.TestCase):
                 self.assertGreater(red_band(image), 0)
                 self.assertNotIn('DONE', [call.args[2] for call in said.call_args_list])
 
+    def test_a_session_with_no_list_shows_what_claude_last_said(self):
+        for style in SESSION_STYLES:
+            for state, label in (('working', 'NOW'), ('stopped', 'LAST SAID'), ('done', 'DONE')):
+                with self.subTest(style=style, state=state):
+                    image = render_session(telling(state), style, 1, 2, NOW)
+                    self.assertEqual((image.size, image.mode), ((240, 240), 'RGB'))
+                    self.assertEqual(red_band(image) > 500, state == 'stopped')
+                    texts = drawn_text(telling(state), style)
+                    self.assertIn(label, texts)
+                    self.assertIn('The import is twice as fast now', ' '.join(texts))
+                    self.assertIn('web-shop', texts)
+                    self.assertFalse([t for t in texts if '0/0' in t or 'tasks' in t.lower()], texts)
+
+    def test_a_session_with_no_list_that_said_nothing_yet(self):
+        for style in SESSION_STYLES:
+            with self.subTest(style):
+                self.assertIn('Working on it', drawn_text(telling('working', said=None), style))
+                self.assertNotIn('Working on it', drawn_text(telling('stopped', said=None), style))
+
+    def test_the_folder_is_not_said_twice(self):
+        for style in SESSION_STYLES:
+            self.assertEqual(drawn_text(telling('working', title='web-shop'), style).count('web-shop'), 1, style)
+
+    def test_a_long_message_keeps_to_its_place(self):
+        for style in SESSION_STYLES:
+            for said in ('word ' * 40, 'w' * 200, '로그인 테스트를 고쳤습니다 ' * 8, '🎉' * 50):
+                for state in ('working', 'stopped'):
+                    with self.subTest(style=style, said=said[:5], state=state):
+                        with mock.patch.object(session_faces.Canvas, 'text', autospec=True,
+                                               side_effect=session_faces.Canvas.text) as text:
+                            render_session(telling(state, said), style, 1, 1, NOW)
+                        foot = session_faces.FOOT
+                        lines = [call.args[1][1] for call in text.call_args_list if call.args[1][1] != foot]
+                        self.assertLessEqual(max(lines) + 24, foot)  # never into the footer's line
+
     def test_unknown_style(self):
         with self.assertRaises(ValueError):
             render_session(session('working'), 'grid', 1, 1, NOW)
@@ -134,10 +181,12 @@ class KeyNumberTests(unittest.TestCase):
 
     def test_held_screen_says_hold(self):
         for style in SESSION_STYLES:
-            held = render_session(session('working'), style, 2, 3, NOW, held=True)
-            plain = render_session(session('working'), style, 2, 3, NOW)
-            self.assertNotEqual(held.tobytes(), plain.tobytes(), style)
-            self.assertEqual(held.crop((0, 0, 240, 200)).tobytes(), plain.crop((0, 0, 240, 200)).tobytes(), style)
+            for one in (session('working'), telling('working')):  # with a task list and without one
+                with self.subTest(style=style, tasks=len(one.tasks)):
+                    held = render_session(one, style, 2, 3, NOW, held=True)
+                    plain = render_session(one, style, 2, 3, NOW)
+                    self.assertNotEqual(held.tobytes(), plain.tobytes())
+                    self.assertEqual(held.crop((0, 0, 240, 200)).tobytes(), plain.crop((0, 0, 240, 200)).tobytes())
 
 
 class SessionLoopTests(unittest.TestCase):
@@ -191,7 +240,8 @@ class DemoTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             self.assertEqual(cli.demo(argparse.Namespace(out=str(out), scale=1)), 0)
         for name in ('demo-sessions-list.png', 'demo-sessions-list-stopped.png',
-                     'demo-sessions-mascot.png', 'demo-sessions-mascot-stopped.png'):
+                     'demo-sessions-mascot.png', 'demo-sessions-mascot-stopped.png',
+                     'demo-sessions-list-message.png', 'demo-sessions-mascot-message.png'):
             with Image.open(out / name) as image:
                 self.assertEqual(image.size, (240, 240), name)
 
