@@ -1,3 +1,4 @@
+import copy
 import email
 import email.policy
 import hashlib
@@ -192,7 +193,8 @@ def sd_pro_clock(state, calls):
                 return self.reply({"files": files, "interval": 10, "total": state["total"],
                                    "used": state["base"] + sum(len(data) for data in state["files"].values())})
             if url.path == "/theme/list":
-                return self.reply({"interval": 10, "themes": [{"id": 0, "enabled": False}, {"id": 2, "enabled": True}]})
+                photos = state.get("photo_theme", True)  # else the clock shows a theme of its own
+                return self.reply({"interval": 10, "themes": [{"id": 0, "enabled": not photos}, {"id": 2, "enabled": photos}]})
             if url.path == "/photo/toggle":
                 (state["enabled"].add if query["state"] == "1" else state["enabled"].discard)(query["name"])
                 if state.get("lose_answers"):  # done on the clock, but the answer never arrives
@@ -309,6 +311,38 @@ class SlotTests(unittest.TestCase):
             self.assertEqual((self.calls[start:], display.active, self.state["enabled"]), ([], playing, {playing}))
             self.assertTrue(display.select(SD_PRO_BACKUP, slot, wanted=lambda: True))
             self.assertEqual(self.state["enabled"], {slot})
+
+    def test_a_picture_no_longer_wanted_after_any_request_of_a_switch_is_not_shown(self):
+        """`wanted` says no from the answer of each request of a switch on: nothing sent later may show the picture."""
+        def sd_pro(**state):
+            return sd_pro_clock, PhotoDisplay, SD_PRO_BACKUP, dict(
+                {"files": {"cat.jpg": b"CAT", "tokentv.jpg": b"STILL"}, "enabled": {"tokentv.jpg", "cat.jpg"},
+                 "total": 3000000, "base": 1500000}, **state)
+
+        def ultra(**state):
+            return ultra_clock, UltraDisplay, ULTRA_BACKUP, dict({"theme": 3, "autoplay": 0, "i_i": 5, "parts": [], "files": {}}, **state)
+        starts = {"SD_PRO, a still face": sd_pro(), "SD_PRO, another theme": sd_pro(photo_theme=False),
+                  "Ultra, a still face": ultra(), "Ultra, another theme": ultra(theme=1),
+                  "Ultra, its slideshow": ultra(autoplay=1), "Ultra, another theme and its slideshow": ultra(theme=1, autoplay=1)}
+        shows = ("/photo/toggle?name=tokentv.gif&state=1", "/theme/toggle?id=2&state=1", "/set?theme=3",
+                 "/set?img=%2Fimage%2Ftokentv.gif")
+        for start, (clock, kind, backup, begins) in starts.items():
+            state, calls = {}, []
+            with serve(clock(state, calls)) as url:
+                for answered in range(12):  # more than any switch takes
+                    state.clear()
+                    state.update(copy.deepcopy(begins))
+                    with self.subTest(start, no_longer_wanted_after=answered):
+                        display = kind(url)
+                        display.put("tokentv.gif", b"GIF-TITLES", "titles")
+                        before = len(calls)
+                        done = display.select(backup, "tokentv.gif", wanted=lambda: len(calls) - before < answered)
+                        sent = [path for _, path in calls[before:]]
+                        self.assertFalse([path for path in sent[answered:] if path in shows])
+                    if done:  # it was wanted for as long as it was asked: more changes nothing
+                        break
+                self.assertTrue(done, start)  # wanted throughout: it is shown
+                self.assertTrue([path for path in sent if path in shows])
 
     def test_a_clock_low_on_space_has_each_send_read_back_and_a_short_one_is_never_shown(self):
         self.state["total"] = self.state["base"] + 250000  # under the 300 kB kept free: sends are read back
@@ -562,7 +596,8 @@ class UltraTests(unittest.TestCase):
 
     def test_a_picture_no_longer_wanted_is_not_shown_on_an_ultra(self):
         for answers, expected in (([False], []),  # the album theme can show the last picture sent: not even that
-                                  ([True, False], ["/set?i_i=5&autoplay=0", "/set?theme=3"])):
+                                  ([True, False], ["/set?i_i=5&autoplay=0"]),
+                                  ([True, True, False], ["/set?i_i=5&autoplay=0", "/set?theme=3"])):
             with self.subTest(answers), serve(ultra_clock(self.state, self.calls)) as url:
                 self.state.update(theme=1, autoplay=1)
                 display, left = open_display(url), list(answers)
