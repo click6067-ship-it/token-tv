@@ -53,6 +53,18 @@ def prompt(text='next thing', at=0):
     return {'type': 'user', 'timestamp': stamp(at), 'message': {'role': 'user', 'content': text}}
 
 
+def says(text, at=0, stop='tool_use', **extra):
+    return dict({'type': 'assistant', 'timestamp': stamp(at),
+                 'message': {'role': 'assistant', 'stop_reason': stop, 'content': [{'type': 'text', 'text': text}]}}, **extra)
+
+
+def app_says(text, at=0, stop='stop_sequence', **extra):
+    """What the app writes in Claude's name: an API error, or a turn that ended with no reply."""
+    entry = says(text, at, stop, **extra)
+    entry['message']['model'] = '<synthetic>'
+    return entry
+
+
 def create(subject, task_id, at=0):
     entry, use_id = assistant('TaskCreate', at, subject=subject, description='', activeForm=subject)
     return [entry, result(use_id, at, {'id': task_id, 'subject': subject})]
@@ -320,6 +332,98 @@ class ParseTranscriptTests(unittest.TestCase):
     def test_no_tasks_and_no_title(self):
         log = parse_transcript(write_log(self.d, 's.jsonl', [assistant(stop='end_turn')[0]]))
         self.assertEqual((log.tasks, log.title), ((), None))
+
+    def state(self, *entries, at=60):
+        found = classify(parse_transcript(write_log(self.d, 'n.jsonl', entries)), T0 + at)
+        return found and (found.state, found.said, found.tasks)
+
+    def test_without_a_list_the_last_message_and_the_turn_say_it(self):
+        command, use_id = assistant('Bash', at=2, command='make')
+        going = [prompt(at=0), says('Looking at the build', at=1), command]
+        self.assertEqual(self.state(*going), ('working', 'Looking at the build', ()))
+        going.append(result(use_id, at=3))
+        self.assertEqual(self.state(*going, says('Two tests fail', at=4)), ('working', 'Two tests fail', ()))
+        self.assertEqual(self.state(*going, says('The build is fixed', at=4, stop='end_turn')),
+                         ('done', 'The build is fixed', ()))
+        self.assertEqual(self.state(*going, prompt('[Request interrupted by user]', at=4)),
+                         ('stopped', 'Looking at the build', ()))
+        self.assertEqual(self.state(*going, at=3 + 601), ('stopped', 'Looking at the build', ()))  # quiet for long
+        self.assertIsNone(self.state(*going, at=3 + 901))
+        self.assertIsNone(self.state(*going, says('Fixed', at=4, stop='end_turn'), at=4 + 601))
+
+    def test_a_new_request_leaves_the_last_answer_behind(self):
+        answered = [prompt(at=0), says('The build is fixed', at=4, stop='end_turn')]
+        self.assertEqual(self.state(*answered, prompt(at=9)), ('working', None, ()))
+        note = prompt('<system-reminder>\nToday is a sample day.\n</system-reminder>', at=9)
+        self.assertEqual(self.state(*answered, note), ('done', 'The build is fixed', ()))
+
+    def test_a_list_put_away_or_deleted_leaves_the_last_message(self):
+        finished = plan(items=items(('A', 'completed'), ('B', 'completed')), stop='end_turn')
+        self.assertEqual(self.state(finished, prompt(at=5), says('On it', at=6)), ('working', 'On it', ()))
+        deleted = create('Build', '1') + update('1', 'deleted', at=1)
+        self.assertEqual(self.state(prompt(), *deleted, says('No list then', at=2)), ('working', 'No list then', ()))
+
+    def test_a_session_with_no_turn_yet_has_no_screen(self):
+        self.assertIsNone(self.state(prompt('<command-name>/model</command-name>'), prompt('<local-command-stdout>ok')))
+        self.assertIsNone(self.state(app_says('No response requested.')))
+
+    def test_a_subagents_own_history_is_no_session(self):
+        own = [dict(prompt('Look around'), isSidechain=True), says('Looking', at=1, isSidechain=True)]
+        self.assertIsNone(self.state(*own))
+        self.assertEqual(self.state(prompt(), says('Asking a helper', at=1), says('Looking', at=2, isSidechain=True)),
+                         ('working', 'Asking a helper', ()))
+        self.assertEqual(self.state(prompt(), says('Asking a helper', at=1),
+                                    says('Found it', at=2, stop='end_turn', isSidechain=True)),
+                         ('working', 'Asking a helper', ()))  # the helper's turn ended, not the session's
+
+    def test_a_program_that_runs_claude_gets_a_screen_only_with_a_list(self):
+        for entrypoint in ('sdk-cli', 'sdk-ts', 'sdk-py'):  # `claude -p` and the Agent SDK
+            with self.subTest(entrypoint):
+                asked = dict(prompt(), entrypoint=entrypoint)
+                self.assertIsNone(self.state(asked, says('Working', at=1, entrypoint=entrypoint)))
+                listed = plan(at=1, items=items(('A', 'in_progress'), ('B', 'pending')))
+                self.assertEqual(self.state(asked, listed)[0], 'working')
+        for entrypoint in ('cli', 'claude-desktop', 'claude-vscode'):
+            with self.subTest(entrypoint):
+                self.assertEqual(self.state(dict(prompt(), entrypoint=entrypoint))[0], 'working')
+
+    def test_an_api_error_ends_the_turn_and_says_why(self):
+        limit = app_says("You've hit your limit", at=5, isApiErrorMessage=True, error='rate_limit')
+        self.assertEqual(self.state(prompt(), says('Looking', at=1), limit), ('stopped', "You've hit your limit", ()))
+        listed = plan(items=items(('A', 'in_progress'), ('B', 'pending')))
+        self.assertEqual(self.state(prompt(), listed, limit)[0], 'stopped')  # at once, not ten minutes later
+        self.assertEqual(self.state(prompt(), limit, says('Back to it', at=9)), ('working', 'Back to it', ()))
+
+    def test_a_turn_the_app_closes_is_no_news(self):
+        entry, use_id = assistant('Bash', at=1, command='make')
+        closed = app_says('No response requested.', at=1200)  # the session opened again after it was closed mid-turn
+        self.assertIsNone(self.state(prompt(), says('Looking'), entry, result(use_id, at=2), closed, at=1210))
+        self.assertEqual(self.state(prompt(), says('Looking'), app_says('No response requested.', at=5)),
+                         ('stopped', 'Looking', ()))
+        answered = [prompt(), says('Fixed', at=1, stop='end_turn')]  # a note of the app's that needed no answer
+        self.assertEqual(self.state(*answered, app_says('No response requested.', at=5, stop='end_turn')),
+                         ('done', 'Fixed', ()))
+
+    def test_a_message_is_kept_short_and_plain(self):
+        text = '## Done\n\n**The build** is `green` again: see [the run](https://example.com/run/1).\n\n> - 12 tests\n'
+        self.assertEqual(self.state(prompt(), says(text, at=1))[1],
+                         'Done The build is green again: see the run. - 12 tests')
+        self.assertEqual(self.state(prompt(), says('snake_case and __init__ and 2 * 3', at=1))[1],
+                         'snake_case and __init__ and 2 * 3')
+        self.assertEqual(len(self.state(prompt(), says('word ' * 500, at=1))[1]), sessions.SAID_KEPT)
+        self.assertEqual(self.state(prompt(), says('Looking', at=1), says(' \n', at=2))[1], 'Looking')
+
+    def test_the_name_is_the_users_then_the_apps_then_the_folders(self):
+        def name(*entries):
+            found = classify(parse_transcript(write_log(self.d, 't.jsonl', entries)), T0 + 60)
+            return found.title, found.project
+        at_home = dict(prompt(), cwd='/home/sample/web-shop')
+        self.assertEqual(name(at_home, dict(says('Hi', at=1), cwd='/home/sample/web-shop/api')), ('web-shop', 'web-shop'))
+        self.assertEqual(name(dict(prompt(), cwd='C:\\work\\web-shop\\')), ('web-shop', 'web-shop'))
+        self.assertEqual(name(prompt()), ('proj', 'proj'))
+        named = {'type': 'ai-title', 'aiTitle': 'Fix the login'}
+        self.assertEqual(name(at_home, named), ('Fix the login', 'web-shop'))
+        self.assertEqual(name(at_home, {'type': 'custom-title', 'customTitle': 'Mine'}, named), ('Mine', 'web-shop'))
 
     def test_a_file_that_breaks_the_reader_gives_none(self):
         path = write_log(self.d, 's.jsonl', [plan(items=items(('A', 'pending')))])

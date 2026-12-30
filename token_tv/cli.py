@@ -269,7 +269,8 @@ def demo(args):
     sessions = sample_sessions(time.time())
     for style in SESSION_STYLES:
         for n, session in enumerate(sessions, 1):
-            name = out / f'demo-sessions-{style}{"-stopped" if session.state == "stopped" else ""}.png'
+            kind = '-stopped' if session.state == 'stopped' else '' if session.tasks else '-message'
+            name = out / f'demo-sessions-{style}{kind}.png'
             render_session(session, style, n, len(sessions), time.time()).save(name)
             print(name)
     from token_tv.sample import sample_codex_sessions
@@ -548,7 +549,8 @@ def codexbar_accounts(only, have, interactive):
 def save_clock(path, config, address, given=True):
     """Keep the clock address given on the command line in the config, saying so; a running TokenTV takes it up
     within a minute. None, having said why, when it is not an address. One not `given` by a person, only found on the
-    network, turns the session screens off in the same write: it gets no task titles until they are turned on again."""
+    network, turns the session screens off in the same write: it gets no task title or message until they are turned on
+    again."""
     wanted = address if address.startswith(('http://', 'https://')) else 'http://' + address
     try:
         wanted = device_address(wanted)
@@ -561,7 +563,7 @@ def save_clock(path, config, address, given=True):
         print(f'The clock is at {wanted} from now on (saved in {path}).')
         if off:
             print('Working sessions went off: this clock was found by searching the network. Turn them on again on the '
-                  'dashboard to send task titles to it.')
+                  'dashboard to send task titles and messages to it.')
     return wanted
 
 

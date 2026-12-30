@@ -1,8 +1,9 @@
 """The session screens: one 240x240 picture per Claude Code session at work, in the List or the Mascot style.
 
 A screen says, from across a desk, whether a session is moving, done or stuck: its name, how many of its tasks are
-done, what it is doing and what is left. A stopped one (tasks left, nothing happening) gets a red band. Durations
-move in ten-minute steps (sessions.elapsed_label), so time passing alone changes no picture sooner.
+done, what it is doing and what is left; with no task list, what Claude last said. A stopped one (work left, nothing
+happening) gets a red band. Durations move in ten-minute steps (sessions.elapsed_label), so time passing alone changes
+no picture sooner.
 """
 import functools
 import io
@@ -289,114 +290,107 @@ CODEX = BRAND['codex'][1]  # the light Codex lavender, for ink on a dark screen
 CODEX_NOW = '#cdd0ff'
 
 
-def _action_icon(draw, x, y, kind):
-    """A 12x12 mark for an action: $ for a command, a page for a file, a dot in a ring for a tool, a bubble for a
-    message (drawn as shapes: no glyph needed)."""
-    if kind == 'command':
-        draw.line((x, y + 1, x + 6, y + 6, x, y + 11), fill=CODEX, width=2)
-        draw.line((x + 7, y + 11, x + 12, y + 11), fill=CODEX, width=2)
-    elif kind == 'file':
-        draw.polygon(((x + 1, y), (x + 8, y), (x + 11, y + 3), (x + 11, y + 12), (x + 1, y + 12)), outline=CODEX, width=1)
-        draw.line((x + 3, y + 6, x + 9, y + 6), fill=CODEX)
-        draw.line((x + 3, y + 9, x + 9, y + 9), fill=CODEX)
-    elif kind == 'tool':
-        draw.ellipse((x, y, x + 11, y + 11), outline=CODEX, width=2)
-        draw.ellipse((x + 4, y + 4, x + 7, y + 7), fill=CODEX)
-    else:
-        draw.rounded_rectangle((x, y, x + 12, y + 8), radius=3, outline=CODEX, width=1)
-        draw.polygon(((x + 3, y + 8), (x + 3, y + 12), (x + 7, y + 8)), fill=CODEX)
-
-
-def _codex_headline(session):
-    """(label, text, kind, the actions left for the lines below, newest first): what Codex is doing now, waits for,
-    died on, or did last; the action used for the main line is not repeated below it."""
-    actions = [action for action in session.actions if action[0] == 'message']  # what Codex says, never its commands
-    used = len(actions) - 1 if actions else None
+def _headline(session):
+    """(label, text, the messages before it, newest first) of a session with no task list: how it stands and what was
+    last said. Of Codex, also what it waits for or died on; never its commands."""
+    said = [session.said] if session.said else []
+    if session.kind == 'codex':
+        said = [text for kind, text in reversed(session.actions) if kind == 'message']
     if session.state == 'stopped' and session.error:
-        label, text, kind, used = 'ERROR', session.error, 'message', None
-    elif session.state == 'stopped' and session.waiting:
-        used = next((n for n in range(len(actions) - 1, -1, -1) if actions[n][0] == 'message'), None)
-        label, kind = 'WAITING FOR YOU', 'message'
-        text = actions[used][1] if used is not None else 'Codex asked you something'
-    else:
-        label = {'done': 'DONE', 'stopped': 'NO NEWS'}.get(session.state, 'NOW')
-        kind, text = actions[used] if used is not None else ('message', 'Working on it')
-    rest = [action for n, action in enumerate(actions) if n != used][::-1]
-    return label, text, kind, rest
+        return 'ERROR', session.error, said
+    if session.state == 'stopped' and session.waiting:
+        return 'WAITING FOR YOU', said[0] if said else 'Codex asked you something', said[1:]
+    label, nothing = {'working': ('NOW', 'Working on it'), 'done': ('DONE', 'Its turn is over')}.get(
+        session.state, ('LAST SAID', 'Nothing yet'))
+    return label, said[0] if said else nothing, said[1:]
 
 
-def _codex_counts(session):
+def _where(session):
+    """(folder, files changed this turn) of a session: '' for a folder its title says already, and for Claude, whose
+    files are not counted."""
     files = session.turn_files
-    return f"{files} file{'' if files == 1 else 's'} changed"
+    changed = f"{files} file{'' if files == 1 else 's'} changed" if session.kind == 'codex' else ''
+    return '' if session.project == session.title else session.project, changed
 
 
-def _render_codex_list(session, position, total, now):
+def _bubble(draw, x, y, colour):
+    """A 12x12 speech bubble at (x, y), before what the session said."""
+    draw.rounded_rectangle((x, y, x + 12, y + 8), radius=3, outline=colour, width=1)
+    draw.polygon(((x + 3, y + 8), (x + 3, y + 12), (x + 7, y + 8)), fill=colour)
+
+
+def _earlier(cv, said, top, accent):
+    """The messages before the last one, a line each from `top` down to the footer."""
+    for n, text in enumerate(said[:max(0, (FOOT - top) // 24)]):
+        _bubble(cv.draw, 8, top + n * 24 + 7, accent)
+        cv.text((27, top + n * 24), *_fit(cv.draw, text, _text(24), 207), '#9aa4b1')
+
+
+def _render_message_list(session, position, total, now):
     cv = Canvas(BACKGROUND)
+    accent, current_ink, fill, line_ink, _ = _palette(session)
     y = _top(cv, session, now)
-    cv.draw.rectangle((0, y, 239, y + 31), fill='#15162b')
-    cv.draw.line((0, y + 31, 239, y + 31), fill='#3b3f7a')
+    cv.draw.rectangle((0, y, 239, y + 31), fill=fill)
+    cv.draw.line((0, y + 31, 239, y + 31), fill=line_ink)
     asked = session.state == 'working' and session.waiting
     tag_w = cv.draw.textlength('ASKED YOU', font=_pixel(8)) + 6 if asked else 0
     if asked:
-        cv.text((233, y + 12), 'ASKED YOU', _pixel(8), CODEX, anchor='ra')
+        cv.text((233, y + 12), 'ASKED YOU', _pixel(8), accent, anchor='ra')
     cv.text((7, y + 2), *_fit(cv.draw, session.title, _text(28), 226 - tag_w), INK)
-    counts = _codex_counts(session)
-    counts_w = cv.draw.textlength(counts, font=_text(20))
-    cv.text((233, y + 35), counts, _text(20), DIM, anchor='ra')
-    cv.text((7, y + 35), *_fit(cv.draw, session.project, _text(20), 220 - counts_w), DIM)
-    label, text, kind, earlier = _codex_headline(session)
-    cv.text((7, y + 60), label, _pixel(10), CODEX)
-    _action_icon(cv.draw, 8, y + 82, kind)
-    lines, font = _wrap(cv.draw, text, _text(30), 206, 4 if not earlier else 2)  # what Codex says gets the room
+    y += 40
+    folder, changed = _where(session)
+    if folder or changed:
+        cv.text((233, y - 5), changed, _text(20), DIM, anchor='ra')
+        room = 226 - (cv.draw.textlength(changed, font=_text(20)) + 6 if changed else 0)
+        cv.text((7, y - 5), *_fit(cv.draw, folder, _text(20), room), DIM)
+        y += 22
+    label, text, before = _headline(session)
+    cv.text((7, y), label, _pixel(10), accent)
+    _bubble(cv.draw, 8, y + 22, accent)
+    lines, font = _wrap(cv.draw, text, _text(30), 206, 2 if before else (FOOT - y - 13) // 25)
     for n, line in enumerate(lines):
-        cv.text((27, y + 73 + n * 25), line, font, CODEX_NOW)
-    top = y + 75 + 25 * len(lines)
-    rows = max(0, (FOOT - top) // 24)
-    for n, (what, said) in enumerate(earlier[:rows]):
-        _action_icon(cv.draw, 8, top + n * 24 + 7, what)
-        cv.text((27, top + n * 24), *_fit(cv.draw, said, _text(24), 207), '#9aa4b1')
-    _footer(cv, session, position, total, now, CODEX)
+        cv.text((27, y + 13 + n * 25), line, font, current_ink)
+    _earlier(cv, before, y + 15 + 25 * len(lines), accent)
+    _footer(cv, session, position, total, now, accent)
     return cv.finish()
 
 
-def _render_codex_mascot(session, position, total, now):
+def _render_message_mascot(session, position, total, now):
     cv = Canvas(BACKGROUND)
+    accent, current_ink, fill, line_ink, mascot = _palette(session)
     y = _top(cv, session, now)
-    place_bot(cv.ink, bot_sprite('codex', 56, 44), (6, y + 6, 56, 44))
+    place_bot(cv.ink, bot_sprite(mascot, 56, 44), (6, y + 6, 56, 44))
     title, font = _wrap(cv.draw, session.title, _text(24), 166, 2)
     for n, line in enumerate(title):
         cv.text((68, y + 2 + n * 20), line, font, INK)
-    cv.text((68, y + 44), *_fit(cv.draw, f'{session.project} · {_codex_counts(session)}', _text(20), 166), DIM)
-    label, text, kind, earlier = _codex_headline(session)
+    where = ' · '.join(filter(None, _where(session)))
+    if where:
+        cv.text((68, y + 44), *_fit(cv.draw, where, _text(20), 166), DIM)
+    box_top = y + 68
+    label, text, before = _headline(session)
     if session.state == 'working' and session.waiting:
         label = 'NOW · ASKED YOU'
-    box_top = y + 68
-    lines, font = _wrap(cv.draw, text, _text(30), 216, 3 if not earlier else 2)
+    lines, font = _wrap(cv.draw, text, _text(30), 216, 2 if before else (FOOT - 6 - box_top - 24) // 25)
     box_bottom = box_top + 24 + 25 * len(lines)
-    cv.draw.rounded_rectangle((5, box_top, 234, box_bottom), radius=5, fill='#15162b', outline='#3b3f7a')
-    cv.text((13, box_top + 7), label, _pixel(10), CODEX)
+    box = (fill, line_ink) if session.kind == 'codex' else ('#15161b', '#33363d')
+    cv.draw.rounded_rectangle((5, box_top, 234, box_bottom), radius=5, fill=box[0], outline=box[1])
+    cv.text((13, box_top + 7), label, _pixel(10), accent)
     for n, line in enumerate(lines):
-        cv.text((13, box_top + 19 + n * 25), line, font, CODEX_NOW)
-    top = box_bottom + 7
-    rows = max(0, (FOOT - top) // 24)
-    for n, (what, said) in enumerate(earlier[:rows]):
-        _action_icon(cv.draw, 8, top + n * 24 + 7, what)
-        cv.text((27, top + n * 24), *_fit(cv.draw, said, _text(24), 207), '#9aa4b1')
-    _footer(cv, session, position, total, now, CODEX)
+        cv.text((13, box_top + 19 + n * 25), line, font, current_ink)
+    _earlier(cv, before, box_bottom + 7, accent)
+    _footer(cv, session, position, total, now, accent)
     return cv.finish()
 
 
 RENDERERS = {'list': _render_list, 'mascot': _render_mascot}
-CODEX_RENDERERS = {'list': _render_codex_list, 'mascot': _render_codex_mascot}
+MESSAGE_RENDERERS = {'list': _render_message_list, 'mascot': _render_message_mascot}  # a session with no task list
 
 
 def render_session(session, style, position, total, now):
     """The 240x240 RGB screen of `session` in `style`, as screen `position` of `total` in the loop."""
     if style not in RENDERERS:
         raise ValueError('Unknown session screen style')
-    codex_activity = getattr(session, 'kind', 'claude') == 'codex' and not session.tasks  # a checklist: its screen
-    drawers = CODEX_RENDERERS if codex_activity else RENDERERS
-    return drawers[style](session, position, total, now)
+    return (RENDERERS if session.tasks else MESSAGE_RENDERERS)[style](session, position, total, now)
 
 
 FACE_STILL_MS = 6000  # a still face's turn in the loop
