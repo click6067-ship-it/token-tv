@@ -300,13 +300,15 @@ class UltraDisplay(PhotoDisplay):
     def activate(self, original, name=FILES[0], wanted=None):
         # Stop the slideshow so the user's own photos never rotate in, select the album theme, show ours.
         # The image is chosen after the theme, as geekmagic-hacs does on the same firmware. (`wanted`: see select;
-        # asked before the theme too, as the album can show the last file sent.)
+        # asked right before the theme too, as the album can show the last file sent.)
         current = self.capture()
         if wanted is not None and not wanted():
             return False
         if current["autoplay"]:
             self.request(f"/set?i_i={int(current['i_i'])}&autoplay=0")
         if current["theme"] != self.PHOTO_THEME:
+            if wanted is not None and not wanted():
+                return False
             self.request(f"/set?theme={self.PHOTO_THEME}")
         if wanted is not None and not wanted():
             return False
