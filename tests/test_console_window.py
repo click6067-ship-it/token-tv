@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,8 +16,6 @@ from urllib.error import HTTPError
 
 from token_tv import device, sources
 from token_tv.state import UsageStore
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # helpers.py, however the tests are run
-from helpers import temp_dir  # noqa: E402
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)  # Windows' flag; Linux and macOS have none
 
@@ -50,7 +49,9 @@ class NoWindowTests(unittest.TestCase):
         flag = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # as this computer has it: 0 off Windows
         self.assertEqual(sources.NO_WINDOW & flag, flag)
         as_on_windows(self)
-        home = temp_dir(self)
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name)
         for name, login in (('codex', {}), ('grok', {'email': 'user@example.com'})):  # a stand-in sign-in, no token
             (home / name).mkdir()
             (home / name / 'auth.json').write_text(json.dumps(login), encoding='utf-8')

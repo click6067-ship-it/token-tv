@@ -108,7 +108,8 @@ class DemoStateTests(unittest.TestCase):
         script = Path(__file__).resolve().parents[1] / 'scripts' / 'build_demo.py'
         spec = importlib.util.spec_from_file_location('build_demo', script)
         demo = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(demo)
+        with mock.patch.object(sys, 'path', sys.path[:]):  # the script puts the repository first
+            spec.loader.exec_module(demo)
         now = time.mktime((2026, 11, 18, 12, 0, 0, 0, 0, -1))  # one instant out of season: only the reading changes
         site, readings = temp_dir(self) / 'site', demo.demo_payloads(now)
         for key, fresh in readings['fresh']['accounts'].items():
