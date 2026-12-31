@@ -178,18 +178,26 @@ setImmediate(() => {  // the page has read the demo's files by now
 
 
 class ReadingSwitch(HTMLParser):
-    """The demo page's Sample reading select and its options, each with its attributes, as a browser reads them."""
+    """The demo page's Sample reading select as a browser reads it: its tags with their attributes, the readings it
+    offers and the one it opens on."""
 
     def __init__(self, html):
         super().__init__()
         self.tags, self.inside = [], False
         self.feed(html)
+        options = [attributes for tag, attributes in self.tags if tag == 'option']
+        self.choices = [option.get('value') for option in options]
+        self.opens_on = [option.get('value') for option in options if 'selected' in option][-1:] or self.choices[:1]
 
     def handle_starttag(self, tag, attrs):
         if tag == 'select':
             self.inside = dict(attrs).get('id') == 'demo-state'
-        if self.inside:
+        if self.inside and tag in ('select', 'optgroup', 'option'):
             self.tags.append((tag, dict(attrs)))
+
+    def handle_data(self, text):  # an option without a value has its text for one
+        if self.inside and self.tags[-1][0] == 'option':
+            self.tags[-1][1].setdefault('value', text.strip())
 
     def handle_endtag(self, tag):
         if tag == 'select':
@@ -224,12 +232,12 @@ class DemoStateTests(unittest.TestCase):
             self.assertTrue(has_reading(old) and all(reading(old, w)[2] for w in old['windows']), key)  # each marked
             self.assertEqual(missing['windows'], [], key)  # and the missing one has none, not even a 0
         html = (self.site / 'index.html').read_text(encoding='utf-8')
-        switch = ReadingSwitch(html).tags
-        self.assertEqual([tag for tag, _ in switch].count('select'), 1, 'one Sample reading select on the demo page')
-        for tag, attributes in switch:
-            self.assertFalse({'disabled', 'hidden'} & set(attributes), f'{tag} {attributes} cannot be picked')
-        choices = [attributes.get('value') for tag, attributes in switch if tag == 'option']
-        self.assertEqual(choices[:1], ['fresh'])  # shown until one is picked, as the preview opens on fresh
+        switch = ReadingSwitch(html)
+        self.assertEqual([tag for tag, _ in switch.tags].count('select'), 1, 'one Sample reading select on the page')
+        for tag, attributes in switch.tags:
+            self.assertFalse({'disabled', 'hidden', 'inert'} & set(attributes), f'{tag} {attributes} cannot be picked')
+        choices = switch.choices
+        self.assertEqual(switch.opens_on, ['fresh'])  # shown until one is picked, as the preview opens on fresh
         self.assertEqual(choices, self.display['states'])  # what the page offers,
         self.assertEqual(set(self.display['state_frames']), set(choices))  # and a set of pictures for each
 
