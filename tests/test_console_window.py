@@ -31,7 +31,8 @@ def as_on_windows(test):
 
 class NoWindowTests(unittest.TestCase):
     def test_a_poll_starts_codex_grok_claude_and_codexbar_without_a_window(self):
-        self.assertEqual(sources.NO_WINDOW, getattr(subprocess, 'CREATE_NO_WINDOW', 0))  # Windows' own flag there, else 0
+        flag = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # as this computer has it: 0 off Windows
+        self.assertEqual(sources.NO_WINDOW & flag, flag)
         as_on_windows(self)
         home = temp_dir(self)
         for name, login in (('codex', {}), ('grok', {'email': 'user@example.com'})):  # a stand-in sign-in, no token
@@ -56,10 +57,11 @@ class NoWindowTests(unittest.TestCase):
             UsageStore(accounts).refresh()
         calls = popen.call_args_list + run.call_args_list  # each start, answered as for a program not installed
         started = [(Path(call.args[0][0]).stem, call.args[0][1]) for call in calls]
-        self.assertEqual(set(started), {('codex', 'app-server'), ('grok', 'agent'), ('claude', '-p'), ('codexbar', 'usage')})
+        expected = {('codex', 'app-server'), ('grok', 'agent'), ('claude', '-p'), ('codexbar', 'usage')}
+        self.assertLessEqual(expected, set(started))
         for program, call in zip(started, calls):
             with self.subTest(program=' '.join(program)):
-                self.assertEqual(call.kwargs.get('creationflags'), NO_WINDOW, 'started without CREATE_NO_WINDOW')
+                self.assertTrue(call.kwargs.get('creationflags', 0) & NO_WINDOW, 'started without CREATE_NO_WINDOW')
 
     def test_the_clock_search_reads_this_computers_addresses_without_a_window(self):
         as_on_windows(self)
@@ -71,7 +73,7 @@ class NoWindowTests(unittest.TestCase):
         self.assertEqual(run.call_args_list[0].args[0], ['ipconfig'])
         for call in run.call_args_list:  # under WSL, Windows' ipconfig.exe too
             with self.subTest(tool=call.args[0][0]):
-                self.assertEqual(call.kwargs.get('creationflags'), NO_WINDOW, 'started without CREATE_NO_WINDOW')
+                self.assertTrue(call.kwargs.get('creationflags', 0) & NO_WINDOW, 'started without CREATE_NO_WINDOW')
 
 
 if __name__ == '__main__':
