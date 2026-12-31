@@ -106,7 +106,7 @@ class ThemesEndpointTests(unittest.TestCase):
             self.assertTrue((out / path.lstrip('/')).is_file(), path)
 
 
-# The demo page's own app.js in Node, on a stand-in page: no browser, no network, no timers. The page opens on a
+# The built demo page's own app.js in Node, on a stand-in page: no browser, no network, no timers. It opens on the
 # built demo's files; then the Sample reading is picked as a visitor picks it, and the preview's picture is read.
 # The stand-in has what app.js uses on the demo page; a browser feature it starts to use is added here.
 PICKS = r"""
@@ -130,15 +130,13 @@ class Element {
   toggleAttribute(name, on = !this.hasAttribute(name)) {
     on ? this.setAttribute(name, '') : this.removeAttribute(name); return on;
   }
-  get src() { return this.getAttribute('src') ?? '' }  // as in a browser, these are their attributes
+  get src() { return this.getAttribute('src') ?? '' }  // as in a browser, this and the three below are attributes
   set src(url) { this.setAttribute('src', url) }
-  get hidden() { return this.hasAttribute('hidden') }
-  set hidden(on) { this.toggleAttribute('hidden', Boolean(on)) }
-  get disabled() { return this.hasAttribute('disabled') }
-  set disabled(on) { this.toggleAttribute('disabled', Boolean(on)) }
   querySelector() { return new Element() }
   querySelectorAll() { return [] }
 }
+for (const name of ['hidden', 'disabled', 'inert']) Object.defineProperty(Element.prototype, name, {
+  get() { return this.hasAttribute(name) }, set(on) { this.toggleAttribute(name, Boolean(on)) }});
 const found = {}, errors = [];
 const document = {
   documentElement: new Element(), body: new Element(), activeElement: null,
@@ -153,11 +151,16 @@ const fetch = async url => {  // the built site, served as a static host serves 
   const body = fs.readFileSync(file, 'utf8');
   return {ok: true, status: 200, json: async () => JSON.parse(body), text: async () => body};
 };
-const change = element => {  // as a visitor's pick: to the onchange handler and every change listener
-  if (element.disabled || element.hidden) throw Error(element.selector + ' cannot be picked');
-  const heard = [element.onchange, ...(element.listeners.change || [])].filter(f => typeof f === 'function');
-  if (!heard.length) throw Error('nothing listens to ' + element.selector);
-  for (const listener of heard) listener.call(element, {type: 'change', target: element, currentTarget: element});
+const change = element => {  // as a visitor's pick: an input event, then a change event
+  if (element.disabled || element.hidden || element.inert) throw Error(element.selector + ' cannot be picked');
+  let heard = 0;
+  for (const type of ['input', 'change']) {
+    for (const listener of [element['on' + type], ...(element.listeners[type] || [])]) {
+      if (typeof listener !== 'function') continue;
+      heard++; listener.call(element, {type, target: element, currentTarget: element});
+    }
+  }
+  if (!heard) throw Error('nothing listens to ' + element.selector);
 };
 process.on('unhandledRejection', error => errors.push(String(error)));
 vm.runInContext(fs.readFileSync(app, 'utf8'), vm.createContext({document, fetch, navigator: {},
@@ -177,27 +180,32 @@ setImmediate(() => {  // the page has read the demo's files by now
 """
 
 
-class ReadingSwitch(HTMLParser):
-    """The demo page's Sample reading select as a browser reads it: its tags with their attributes, the readings it
-    offers and the one it opens on."""
+class DemoPage(HTMLParser):
+    """The built demo page as a browser reads it: the scripts it loads, and its Sample reading select: each tag with its
+    attributes and text, the readings it offers, the name each goes by, and the one it opens on."""
 
     def __init__(self, html):
         super().__init__()
-        self.tags, self.inside = [], False
+        self.scripts, self.switch, self.inside = [], [], False
         self.feed(html)
-        options = [attributes for tag, attributes in self.tags if tag == 'option']
-        self.choices = [option.get('value') for option in options]
-        self.opens_on = [option.get('value') for option in options if 'selected' in option][-1:] or self.choices[:1]
+        options = [(attributes, text.strip()) for tag, attributes, text in self.switch if tag == 'option']
+        self.choices = [attributes.get('value', text) for attributes, text in options]
+        self.names = [attributes.get('label') or text for attributes, text in options]
+        selected = [choice for choice, (attributes, _) in zip(self.choices, options) if 'selected' in attributes]
+        self.opens_on = selected[-1:] or self.choices[:1]
 
     def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == 'script' and 'src' in attributes:
+            self.scripts.append(attributes['src'])
         if tag == 'select':
-            self.inside = dict(attrs).get('id') == 'demo-state'
+            self.inside = attributes.get('id') == 'demo-state'
         if self.inside and tag in ('select', 'optgroup', 'option'):
-            self.tags.append((tag, dict(attrs)))
+            self.switch.append([tag, attributes, ''])
 
-    def handle_data(self, text):  # an option without a value has its text for one
-        if self.inside and self.tags[-1][0] == 'option':
-            self.tags[-1][1].setdefault('value', text.strip())
+    def handle_data(self, text):
+        if self.inside:
+            self.switch[-1][2] += text
 
     def handle_endtag(self, tag):
         if tag == 'select':
@@ -222,6 +230,7 @@ class DemoStateTests(unittest.TestCase):
             cls.drawn = {state: {style: render_page(rows, style=style) for style in STYLES}
                          for state, rows in cls.demo.demo_payloads(cls.now).items()}  # each reading drawn by itself
         cls.display = json.loads((cls.site / 'demo-display.json').read_text(encoding='utf-8'))
+        cls.page = DemoPage((cls.site / 'index.html').read_text(encoding='utf-8'))
 
     def test_every_face_has_its_own_picture_of_each_reading(self):
         readings = self.demo.demo_payloads(self.now)
@@ -231,15 +240,16 @@ class DemoStateTests(unittest.TestCase):
             self.assertEqual(old['windows'], fresh['windows'], key)  # OLD keeps every number,
             self.assertTrue(has_reading(old) and all(reading(old, w)[2] for w in old['windows']), key)  # each marked
             self.assertEqual(missing['windows'], [], key)  # and the missing one has none, not even a 0
-        html = (self.site / 'index.html').read_text(encoding='utf-8')
-        switch = ReadingSwitch(html)
-        self.assertEqual([tag for tag, _ in switch.tags].count('select'), 1, 'one Sample reading select on the page')
-        for tag, attributes in switch.tags:
+        page, choices = self.page, self.page.choices
+        self.assertEqual([tag for tag, _, _ in page.switch].count('select'), 1, 'one Sample reading select on the page')
+        for tag, attributes, _ in page.switch:
             self.assertFalse({'disabled', 'hidden', 'inert'} & set(attributes), f'{tag} {attributes} cannot be picked')
-        choices = switch.choices
-        self.assertEqual(switch.opens_on, ['fresh'])  # shown until one is picked, as the preview opens on fresh
-        self.assertEqual(choices, self.display['states'])  # what the page offers,
-        self.assertEqual(set(self.display['state_frames']), set(choices))  # and a set of pictures for each
+        self.assertEqual(page.opens_on, ['fresh'])  # shown until one is picked, as the preview opens on fresh
+        self.assertCountEqual(choices, self.display['states'])  # what the page offers,
+        self.assertEqual(set(self.display['state_frames']), set(choices))  # a set of pictures for each,
+        said = {'fresh': 'fresh', 'old': 'old|stale', 'missing': 'missing|no data'}
+        for state, name in zip(choices, page.names):
+            self.assertRegex(name.lower(), said[state])  # and a name that says which it is
 
         def digest(image):
             return hashlib.sha256(image).hexdigest()[:12]
@@ -254,7 +264,8 @@ class DemoStateTests(unittest.TestCase):
     def test_picking_a_reading_shows_its_picture_at_once(self):
         script = temp_dir(self) / 'picks.js'
         script.write_text(PICKS, encoding='utf-8')
-        done = subprocess.run([NODE, str(script), str(ROOT / 'token_tv' / 'web' / 'app.js'), str(self.site)],
+        app, = self.page.scripts  # the one script the built page loads, from the built site
+        done = subprocess.run([NODE, str(script), str(self.site / app.lstrip('/')), str(self.site)],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         shown = json.loads(done.stdout)
