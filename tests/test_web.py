@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import io
 import json
 import sys
 import time
@@ -10,6 +11,7 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import urlopen
+from PIL import Image, ImageSequence
 from token_tv.display import STYLES, has_reading, reading, render_page
 from token_tv.live import handler
 from token_tv.state import UsageStore
@@ -116,17 +118,22 @@ class DemoStateTests(unittest.TestCase):
             self.assertTrue(has_reading(old) and all(reading(old, w)[2] for w in old['windows']), key)  # each marked
             self.assertEqual(missing['windows'], [], key)  # and the missing one has none, not even a 0
 
-        def digest(image):
-            return hashlib.sha256(image).hexdigest()[:12]
+        def shown(image):  # what a clock shows of it: each frame's pixels, and how long the frame stays
+            digest = hashlib.sha256()
+            with Image.open(io.BytesIO(image)) as picture:
+                for frame in ImageSequence.Iterator(picture):
+                    digest.update(frame.convert('RGB').tobytes() + str(frame.info.get('duration')).encode())
+            return digest.hexdigest()[:12]
         with mock.patch('time.time', return_value=now):  # Arcade and Space move with the clock
             demo.build(site, 'https://example.com')
-            drawn = {state: {style: digest(render_page(rows, style=style)) for style in STYLES}
+            drawn = {state: {style: shown(render_page(rows, style=style)) for style in STYLES}
                      for state, rows in readings.items()}  # each reading drawn by itself
         frames = json.loads((site / 'demo-display.json').read_text(encoding='utf-8'))['state_frames']
         self.assertEqual(set(frames), set(drawn))
+        self.assertEqual(len(set(drawn['fresh'].values())), len(STYLES))  # no face drawn as another
         for style in STYLES:
             with self.subTest(face=style):
-                files = {state: digest((site / frames[state][style].lstrip('/')).read_bytes()) for state in frames}
+                files = {state: shown((site / frames[state][style].lstrip('/')).read_bytes()) for state in frames}
                 self.assertEqual(files, {state: drawn[state][style] for state in frames})  # each reading's own,
                 self.assertEqual(len(set(files.values())), 3)  # and three different pictures
 
