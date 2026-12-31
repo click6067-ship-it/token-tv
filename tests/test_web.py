@@ -1,10 +1,18 @@
+import hashlib
+import importlib.util
+import io
+import json
 import sys
+import time
 from pathlib import Path
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import urlopen
+from PIL import Image, ImageSequence
+from token_tv.display import STYLES, has_reading, reading, render_page
 from token_tv.live import handler
 from token_tv.state import UsageStore
 from token_tv.web_assets import ASSETS
@@ -91,6 +99,44 @@ class ThemesEndpointTests(unittest.TestCase):
         for style, path in display['frames'].items():  # the fresh faces stay where issues #1-#6 link them
             self.assertRegex(path, r'^/frames/[a-z-]+\.(jpg|gif)$')
             self.assertTrue((out / path.lstrip('/')).is_file(), path)
+
+
+class DemoStateTests(unittest.TestCase):
+    """The demo shows every face with a fresh reading, the same reading OLD, or none (#15)."""
+
+    def test_every_face_has_its_own_picture_of_each_reading(self):
+        script = Path(__file__).resolve().parents[1] / 'scripts' / 'build_demo.py'
+        spec = importlib.util.spec_from_file_location('build_demo', script)
+        demo = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, 'path', sys.path[:]):  # the script puts the repository first
+            spec.loader.exec_module(demo)
+        now = time.mktime((2026, 11, 18, 12, 0, 0, 0, 0, -1))  # one instant out of season: only the reading changes
+        site, readings = temp_dir(self) / 'site', demo.demo_payloads(now)
+        for key, fresh in readings['fresh']['accounts'].items():
+            old, missing = readings['old']['accounts'][key], readings['missing']['accounts'][key]
+            self.assertTrue(has_reading(fresh) and not reading(fresh)[2], key)  # fresh: a reading, not OLD
+            self.assertEqual(old['windows'], fresh['windows'], key)  # OLD keeps every number,
+            self.assertTrue(has_reading(old) and all(reading(old, w)[2] for w in old['windows']), key)  # each marked
+            self.assertEqual(missing['windows'], [], key)  # and the missing one has none, not even a 0
+
+        def shown(image):  # what a clock shows of it: each frame's pixels, and how long the frame stays
+            digest = hashlib.sha256()
+            with Image.open(io.BytesIO(image)) as picture:
+                for frame in ImageSequence.Iterator(picture):
+                    digest.update(frame.convert('RGB').tobytes() + str(frame.info.get('duration')).encode())
+            return digest.hexdigest()[:12]
+        with mock.patch('time.time', return_value=now):  # Arcade and Space move with the clock
+            demo.build(site, 'https://example.com')
+            drawn = {state: {style: shown(render_page(rows, style=style)) for style in STYLES}
+                     for state, rows in readings.items()}  # each reading drawn by itself
+        frames = json.loads((site / 'demo-display.json').read_text(encoding='utf-8'))['state_frames']
+        self.assertEqual(set(frames), set(drawn))
+        self.assertEqual(len(set(drawn['fresh'].values())), len(STYLES))  # no face drawn as another
+        for style in STYLES:
+            with self.subTest(face=style):
+                files = {state: shown((site / frames[state][style].lstrip('/')).read_bytes()) for state in frames}
+                self.assertEqual(files, {state: drawn[state][style] for state in frames})  # each reading's own,
+                self.assertEqual(len(set(files.values())), 3)  # and three different pictures
 
 
 class GalleryTests(unittest.TestCase):
