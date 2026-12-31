@@ -1,7 +1,6 @@
 import hashlib
 import importlib.util
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -10,6 +9,7 @@ import time
 from pathlib import Path
 import threading
 import unittest
+from html.parser import HTMLParser
 from http.server import ThreadingHTTPServer
 from unittest import mock
 from urllib.error import HTTPError
@@ -177,6 +177,25 @@ setImmediate(() => {  // the page has read the demo's files by now
 """
 
 
+class ReadingSwitch(HTMLParser):
+    """The demo page's Sample reading select and its options, each with its attributes, as a browser reads them."""
+
+    def __init__(self, html):
+        super().__init__()
+        self.tags, self.inside = [], False
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'select':
+            self.inside = dict(attrs).get('id') == 'demo-state'
+        if self.inside:
+            self.tags.append((tag, dict(attrs)))
+
+    def handle_endtag(self, tag):
+        if tag == 'select':
+            self.inside = False
+
+
 class DemoStateTests(unittest.TestCase):
     """The demo's Sample reading switch (#15) shows the face in the preview with a fresh reading, the same reading OLD,
     or none. Every face has its own picture of each, and picking one shows it at once."""
@@ -205,11 +224,11 @@ class DemoStateTests(unittest.TestCase):
             self.assertTrue(has_reading(old) and all(reading(old, w)[2] for w in old['windows']), key)  # each marked
             self.assertEqual(missing['windows'], [], key)  # and the missing one has none, not even a 0
         html = (self.site / 'index.html').read_text(encoding='utf-8')
-        switch = re.search(r'<select[^>]*\bid="demo-state".*?</select>', html, re.S)
-        self.assertIsNotNone(switch, 'no Sample reading select on the demo page')
-        choices = re.findall(r'<option value="([^"]+)"', switch.group(0))
-        self.assertIsNone(re.search(r'<(?:select|option)\b[^>]*\sdisabled(?=[\s=>/])', switch.group(0)),
-                          'a reading the page offers cannot be picked')
+        switch = ReadingSwitch(html).tags
+        self.assertEqual([tag for tag, _ in switch].count('select'), 1, 'one Sample reading select on the demo page')
+        for tag, attributes in switch:
+            self.assertFalse({'disabled', 'hidden'} & set(attributes), f'{tag} {attributes} cannot be picked')
+        choices = [attributes.get('value') for tag, attributes in switch if tag == 'option']
         self.assertEqual(choices[:1], ['fresh'])  # shown until one is picked, as the preview opens on fresh
         self.assertEqual(choices, self.display['states'])  # what the page offers,
         self.assertEqual(set(self.display['state_frames']), set(choices))  # and a set of pictures for each
